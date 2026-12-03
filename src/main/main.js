@@ -5,7 +5,7 @@ const path = require('node:path');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, cardKey } = require('./manabox');
 const { fetchOrders, testConnection } = require('./manapool');
-const { buildPullList, pullListCsv, applyOrders } = require('./inventory');
+const { buildPullList, pullListCsv, packingListCsv, applyOrders } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
 
 let store, win, ordersCache = [];
@@ -42,23 +42,34 @@ app.whenReady().then(() => {
 
   ipcMain.handle('cards:list', () => store.data.cards);
 
-  ipcMain.handle('cards:importManabox', async (_e, mode) => {
-    const { filePaths, canceled } = await dialog.showOpenDialog(win, { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile'] });
-    if (canceled || !filePaths[0]) return null;
-    const incoming = importManaboxCsv(fs.readFileSync(filePaths[0], 'utf8'));
-    if (mode === 'replace') store.data.cards = incoming;
-    else {
-      const byKey = new Map(store.data.cards.map((c) => [cardKey(c), c]));
-      for (const c of incoming) {
-        const ex = byKey.get(cardKey(c));
-        if (ex) ex.qty += c.qty; else { store.data.cards.push(c); byKey.set(cardKey(c), c); }
-      }
+  // Each CSV's filename is its location. Re-importing a file replaces just that location.
+  ipcMain.handle('cards:importLocations', async () => {
+    const { filePaths, canceled } = await dialog.showOpenDialog(win, { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile', 'multiSelections'] });
+    if (canceled || !filePaths.length) return null;
+    const results = [];
+    for (const fp of filePaths) {
+      const location = path.basename(fp, path.extname(fp));
+      try {
+        const incoming = importManaboxCsv(fs.readFileSync(fp, 'utf8'), { location });
+        store.data.cards = store.data.cards.filter((c) => c.binder !== location).concat(incoming);
+        results.push({ location, rows: incoming.length, copies: incoming.reduce((n, c) => n + c.qty, 0) });
+      } catch (err) { results.push({ location, error: err.message }); }
     }
     store.save();
-    return { imported: incoming.length, cards: store.data.cards };
+    return { results, cards: store.data.cards };
   });
 
   ipcMain.handle('cards:exportManabox', () => saveCsv('manabox-collection.csv', exportManaboxCsv(store.data.cards)));
+
+  // One ManaBox-format CSV per location, named after the location, so each can be re-imported on its own.
+  ipcMain.handle('cards:exportLocations', async () => {
+    const { filePaths, canceled } = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+    if (canceled || !filePaths[0]) return null;
+    const by = new Map();
+    for (const c of store.data.cards) by.set(c.binder, [...(by.get(c.binder) || []), c]);
+    for (const [loc, list] of by) fs.writeFileSync(path.join(filePaths[0], loc.replace(/[\\/:*?"<>|]/g, '_') + '.csv'), exportManaboxCsv(list));
+    return { dir: filePaths[0], files: by.size };
+  });
 
   ipcMain.handle('cards:setQty', (_e, id, qty) => {
     const c = store.data.cards.find((x) => x.id === id);
@@ -105,6 +116,9 @@ app.whenReady().then(() => {
 
   ipcMain.handle('orders:exportPullList', (_e, ids) =>
     saveCsv(`pull-list-${new Date().toISOString().slice(0, 10)}.csv`, pullListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
+
+  ipcMain.handle('orders:exportPackingList', (_e, ids) =>
+    saveCsv(`packing-list-${new Date().toISOString().slice(0, 10)}.csv`, packingListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
 
   ipcMain.handle('orders:apply', (_e, ids) => {
     const orders = selectedOrders(ids.filter((id) => !store.data.appliedOrders.includes(id)));

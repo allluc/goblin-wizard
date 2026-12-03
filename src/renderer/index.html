@@ -16,9 +16,9 @@
 
 <section id="collection" class="tab active">
   <div class="toolbar">
-    <button id="import-replace">Import ManaBox CSV (replace)</button>
-    <button id="import-merge">Import (add to existing)</button>
+    <button id="import-locations">Import location CSVs…</button>
     <button id="export-mb">Export ManaBox CSV</button>
+    <button id="export-locations">Export one CSV per location…</button>
     <button id="refresh-prices">Refresh prices (Scryfall)</button>
   </div>
   <div class="toolbar">
@@ -30,6 +30,7 @@
     <select id="f-cond"><option value="">Any condition</option></select>
     <label><input id="group" type="checkbox"> Group by collection</label>
   </div>
+  <p class="hint">Each CSV's file name is its location. Importing a file replaces that location only.</p>
   <div id="summary"></div>
   <table id="grid"><thead></thead><tbody></tbody></table>
   <div id="pager"></div>
@@ -40,14 +41,16 @@
     <button id="fetch-orders">Fetch Mana Pool orders</button>
     <label>Since <input id="since" type="date"></label>
     <label><input id="needs-shipping" type="checkbox" checked> Only orders needing shipping</label>
-    <button id="export-pull">Export pull list CSV</button>
+    <button id="print-pull">Print pick sheet</button>
+    <button id="export-pull">Export pick sheet CSV</button>
+    <button id="export-pack">Export packing list CSV</button>
     <button id="apply-orders">Apply selected to inventory</button>
     <button id="export-mb2">Export ManaBox CSV</button>
   </div>
-  <p class="hint">Select orders → review the pull list → export it for picking. After shipping, “Apply” subtracts those cards from your collection (each order is applied once), then export the ManaBox CSV and re-import it in ManaBox.</p>
+  <p class="hint">Tick the orders to batch together. The pick sheet combines them, grouped by location, and shows which order each copy is for. The packing list is the same cards grouped by order for sorting afterwards. After pulling, “Apply” subtracts the cards (each order once); then export your location CSVs back to ManaBox.</p>
   <div class="split">
     <div><h3>Orders</h3><table id="orders-grid"><thead><tr><th></th><th>Order</th><th>Date</th><th>Status</th><th>Items</th><th>Applied</th></tr></thead><tbody></tbody></table></div>
-    <div><h3>Pull list</h3><table id="pull-grid"><thead><tr><th>Location</th><th>Qty</th><th>Card</th><th>Set</th><th>#</th><th>Finish</th><th>Cond.</th><th>Short</th></tr></thead><tbody></tbody></table></div>
+    <div><h3 id="pull-title">Pick sheet</h3><table id="pull-grid"><thead><tr><th>✓</th><th>Qty</th><th>Card</th><th>Set</th><th>#</th><th>Finish</th><th>Cond.</th><th>For orders</th></tr></thead><tbody></tbody></table></div>
   </div>
 </section>
 

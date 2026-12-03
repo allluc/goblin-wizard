@@ -15,14 +15,14 @@ function cardKey(c) {
     c.language, c.misprint, c.altered].join('|');
 }
 
-function importManaboxCsv(text) {
+function importManaboxCsv(text, { location } = {}) {
   const rows = parseCsvObjects(text);
   if (rows.length && !('Name' in rows[0])) throw new Error('Not a ManaBox export: missing "Name" column');
   const merged = new Map();
   for (const r of rows) {
     const card = {
       id: crypto.randomUUID(),
-      binder: r['Binder Name'] || 'Unsorted',
+      binder: location || r['Binder Name'] || 'Unsorted',
       binderType: r['Binder Type'] || 'binder',
       name: r['Name'],
       setCode: (r['Set code'] || '').toLowerCase(),

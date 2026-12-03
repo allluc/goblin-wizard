@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const { parseCsv } = require('../src/main/csv');
 const { importManaboxCsv, exportManaboxCsv } = require('../src/main/manabox');
 const { normalizeOrder, fetchOrders } = require('../src/main/manapool');
-const { buildPullList, applyOrders, pullListCsv } = require('../src/main/inventory');
+const { buildPullList, applyOrders, pullListCsv, packingListCsv } = require('../src/main/inventory');
 
 const MB = `Binder Name,Binder Type,Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Condition,Language,Purchase price currency
 Trade Binder,binder,"Sol Ring, the ""Ring""",c21,Commander 2021,999,normal,uncommon,2,1,zzz,1.5,false,false,near_mint,en,USD
@@ -38,15 +38,44 @@ test('normalizeOrder', () => {
   assert.strictEqual(o.otherItems, 1); // sealed product is not a card
 });
 
-test('pull list prefers exact condition, falls back, flags shortfall', () => {
+test('pick sheet: one line per location, exact condition first, shortfall flagged', () => {
   const cards = importManaboxCsv(MB);
-  const [line] = buildPullList([normalizeOrder(order)], cards);
-  assert.match(line.location, /Trade Binder x2/);
-  assert.match(line.location, /Bulk Box x3 \(lightly_played\)/);
-  assert.strictEqual(line.shortfall, 0);
-  assert.match(pullListCsv([line]), /Trade Binder x2/);
-  const big = normalizeOrder({ ...order, items: [{ ...order.items[0], quantity: 20 }] });
-  assert.strictEqual(buildPullList([big], cards)[0].shortfall, 14);
+  const lines = buildPullList([normalizeOrder(order)], cards);
+  assert.deepStrictEqual(lines.map((l) => [l.location, l.qty, l.condition]), [['Bulk Box', 3, 'lightly_played'], ['Trade Binder', 2, 'near_mint']]);
+  assert.match(pullListCsv(lines), /Trade Binder,2,Sol Ring/);
+  const big = buildPullList([normalizeOrder({ ...order, items: [{ ...order.items[0], quantity: 20 }] })], cards);
+  const miss = big.find((l) => l.location === 'NOT IN COLLECTION');
+  assert.strictEqual(miss.shortfall, 14);
+  assert.strictEqual(big[big.length - 1], miss); // shortfalls sort last
+  assert.strictEqual(cards.reduce((n, c) => n + c.qty, 0), 8); // building a sheet never mutates stock
+});
+
+test('batching orders: combined sheet says which order each copy is for; packing list inverts it', () => {
+  const cards = importManaboxCsv(MB);
+  const mk = (id, label, q) => normalizeOrder({ ...order, id, label, items: [{ ...order.items[0], quantity: q }] });
+  const lines = buildPullList([mk('a', 'AAA', 3), mk('b', 'BBB', 2)], cards);
+  assert.strictEqual(lines.length, 2);
+  const trade = lines.find((l) => l.location === 'Trade Binder'), bulk = lines.find((l) => l.location === 'Bulk Box');
+  assert.deepStrictEqual(trade.byOrder, { AAA: 2 });
+  assert.deepStrictEqual(bulk.byOrder, { AAA: 1, BBB: 2 });
+  assert.strictEqual(bulk.orders, 'AAA, BBB x2');
+  const pack = packingListCsv(lines);
+  assert.match(pack, /AAA,2,Sol Ring,C21,263,normal,near_mint,Trade Binder/);
+  assert.match(pack, /BBB,2,Sol Ring,C21,263,normal,lightly_played,Bulk Box/);
+});
+
+test('same card from two orders shares stock across a batch without overselling', () => {
+  const cards = importManaboxCsv(MB);
+  const mk = (id, label, q) => normalizeOrder({ ...order, id, label, items: [{ ...order.items[0], quantity: q }] });
+  const lines = buildPullList([mk('a', 'AAA', 4), mk('b', 'BBB', 4)], cards); // stock is 6 of this card
+  assert.strictEqual(lines.filter((l) => !l.shortfall).reduce((n, l) => n + l.qty, 0), 6);
+  assert.strictEqual(lines.find((l) => l.shortfall).shortfall, 2);
+});
+
+test('location comes from the file name, overriding the Binder Name column', () => {
+  const cards = importManaboxCsv(MB, { location: 'Shelf A' });
+  assert.ok(cards.every((c) => c.binder === 'Shelf A'));
+  assert.strictEqual(cards.length, 3);
 });
 
 test('applyOrders decrements and reports unmatched', () => {

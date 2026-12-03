@@ -22,43 +22,60 @@ function ranked(rows, condition) {
   });
 }
 
-// Build a pull list from orders: aggregated by card, with locations in the collection.
+// Batch pick sheet. One line per (card, stock row), so every line says exactly where to pull from and
+// which orders those copies are for. Allocation is non-destructive (cards are not modified).
 function buildPullList(orders, cards) {
-  const lines = new Map();
+  const demand = new Map();
   for (const o of orders) for (const it of o.items) {
     const k = [it.scryfallId || `${it.setCode}:${it.number}`, it.finish, it.condition, it.language].join('|');
-    const l = lines.get(k) || { ...it, qty: 0, orders: [] };
-    l.qty += it.qty; l.orders.push(o.label || o.id);
-    lines.set(k, l);
+    const d = demand.get(k) || { item: it, units: [] };
+    for (let i = 0; i < it.qty; i++) d.units.push(o.label || o.id);
+    demand.set(k, d);
   }
-  const out = [];
-  for (const l of lines.values()) {
-    const rows = ranked(candidates(cards, l), l.condition);
-    const available = rows.reduce((n, r) => n + r.qty, 0);
-    let remaining = l.qty;
-    const locations = [];
-    for (const r of rows) {
-      if (remaining <= 0) break;
-      const take = Math.min(remaining, r.qty);
-      locations.push(`${r.binder} x${take}${r.condition !== l.condition ? ` (${r.condition})` : ''}`);
-      remaining -= take;
+  const lines = [];
+  const left = new Map(); // row id -> remaining stock during allocation
+  for (const { item, units } of demand.values()) {
+    for (const row of ranked(candidates(cards, item), item.condition)) {
+      if (!units.length) break;
+      const avail = left.has(row.id) ? left.get(row.id) : row.qty;
+      const take = Math.min(units.length, avail);
+      if (take <= 0) continue;
+      left.set(row.id, avail - take);
+      lines.push(line(item, row.binder, row.condition, units.splice(0, take)));
     }
-    out.push({
-      name: l.name, setCode: l.setCode, number: l.number, finish: l.finish, condition: l.condition,
-      qty: l.qty, location: locations.join('; '), shortfall: Math.max(0, l.qty - available),
-      orders: [...new Set(l.orders)].join(' '),
-    });
+    if (units.length) lines.push({ ...line(item, 'NOT IN COLLECTION', item.condition, units), shortfall: units.length });
   }
-  return out.sort((a, b) => (a.location || '~').localeCompare(b.location || '~') ||
-    a.setCode.localeCompare(b.setCode) || a.number.localeCompare(b.number, undefined, { numeric: true }));
+  return lines.sort((a, b) => (a.location === 'NOT IN COLLECTION') - (b.location === 'NOT IN COLLECTION') ||
+    a.location.localeCompare(b.location, undefined, { numeric: true }) || a.setCode.localeCompare(b.setCode) ||
+    a.number.localeCompare(b.number, undefined, { numeric: true }) || a.name.localeCompare(b.name));
+}
+
+function line(item, location, condition, units) {
+  const byOrder = {};
+  for (const u of units) byOrder[u] = (byOrder[u] || 0) + 1;
+  return {
+    location, name: item.name, setCode: item.setCode, number: item.number, finish: item.finish,
+    condition, wantedCondition: item.condition, qty: units.length, shortfall: 0, byOrder,
+    orders: Object.entries(byOrder).map(([o, n]) => (n > 1 ? `${o} x${n}` : o)).join(', '),
+  };
 }
 
 function pullListCsv(lines) {
-  const H = ['Location', 'Qty', 'Name', 'Set', 'Number', 'Finish', 'Condition', 'Orders', 'Shortfall'];
+  const H = ['Picked', 'Location', 'Qty', 'Name', 'Set', 'Number', 'Finish', 'Condition', 'For orders', 'Shortfall'];
   return toCsv(H, lines.map((l) => ({
-    Location: l.location, Qty: l.qty, Name: l.name, Set: l.setCode.toUpperCase(), Number: l.number,
-    Finish: l.finish, Condition: l.condition, Orders: l.orders, Shortfall: l.shortfall || '',
+    Picked: '', Location: l.location, Qty: l.qty, Name: l.name, Set: l.setCode.toUpperCase(), Number: l.number,
+    Finish: l.finish, Condition: l.condition, 'For orders': l.orders, Shortfall: l.shortfall || '',
   })));
+}
+
+// Packing list: per order, what goes in the package and where it was pulled from.
+function packingListCsv(lines) {
+  const rows = [];
+  for (const l of lines) for (const [order, qty] of Object.entries(l.byOrder)) {
+    rows.push({ Order: order, Qty: qty, Name: l.name, Set: l.setCode.toUpperCase(), Number: l.number, Finish: l.finish, Condition: l.condition, 'Pulled from': l.location });
+  }
+  rows.sort((a, b) => a.Order.localeCompare(b.Order) || a.Name.localeCompare(b.Name));
+  return toCsv(['Order', 'Qty', 'Name', 'Set', 'Number', 'Finish', 'Condition', 'Pulled from'], rows);
 }
 
 // Decrement stock for orders (mutates cards). Returns { unmatched } for items we couldn't fully cover.
@@ -76,4 +93,4 @@ function applyOrders(orders, cards) {
   return { unmatched };
 }
 
-module.exports = { buildPullList, pullListCsv, applyOrders };
+module.exports = { buildPullList, pullListCsv, packingListCsv, applyOrders };

@@ -89,14 +89,17 @@ $('#pager').addEventListener('click', (e) => { if (e.target.id === 'prev') page-
 async function guarded(label, fn) {
   try { status(label + '…'); await fn(); } catch (err) { status(''); alert(err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
 }
-async function doImport(mode) {
-  await guarded('Importing', async () => {
-    const r = await window.api.importManabox(mode);
-    if (r) { setCards(r.cards); status(`Imported ${r.imported} rows`); } else status('');
-  });
-}
-$('#import-replace').onclick = () => { if (!cards.length || confirm('Replace your entire collection with the CSV?')) doImport('replace'); };
-$('#import-merge').onclick = () => doImport('merge');
+$('#import-locations').onclick = () => guarded('Importing', async () => {
+  const r = await window.api.importLocations();
+  if (!r) { status(''); return; }
+  setCards(r.cards);
+  const bad = r.results.filter((x) => x.error);
+  status(`Imported ${r.results.length - bad.length} location(s)`);
+  if (bad.length) alert('Could not import:\n' + bad.map((x) => `${x.location}: ${x.error}`).join('\n'));
+});
+$('#export-locations').onclick = () => guarded('Exporting', async () => {
+  const r = await window.api.exportLocations(); status(r ? `Wrote ${r.files} file(s) to ${r.dir}` : '');
+});
 $('#export-mb').onclick = $('#export-mb2').onclick = () => guarded('Exporting', async () => {
   const p = await window.api.exportManabox(); status(p ? 'Saved ' + p : '');
 });
@@ -112,16 +115,29 @@ function renderOrders() {
   refreshPull();
 }
 async function refreshPull() {
-  const lines = await window.api.pullList(selectedIds());
-  $('#pull-grid tbody').innerHTML = lines.map((l) => `<tr class="${l.shortfall ? 'short' : ''}"><td>${esc(l.location || 'NOT IN COLLECTION')}</td>
-    <td>${l.qty}</td><td>${esc(l.name)}</td><td>${esc(l.setCode.toUpperCase())}</td><td>${esc(l.number)}</td><td>${esc(l.finish)}</td>
-    <td>${esc(l.condition)}</td><td>${l.shortfall || ''}</td></tr>`).join('');
+  const ids = selectedIds();
+  const lines = await window.api.pullList(ids);
+  $('#pull-title').textContent = `Pick sheet — ${ids.length} order(s), ${lines.reduce((n, l) => n + l.qty, 0)} cards`;
+  let html = '', last = null;
+  for (const l of lines) {
+    if (l.location !== last) {
+      last = l.location;
+      const total = lines.filter((x) => x.location === l.location).reduce((n, x) => n + x.qty, 0);
+      html += `<tr class="group ${l.shortfall ? 'short' : ''}"><td colspan="8">${esc(l.location)} — ${total} card(s)</td></tr>`;
+    }
+    html += `<tr class="${l.shortfall ? 'short' : ''}"><td><input type="checkbox"></td><td>${l.qty}</td><td>${esc(l.name)}</td>
+      <td>${esc(l.setCode.toUpperCase())}</td><td>${esc(l.number)}</td><td>${esc(l.finish)}</td>
+      <td>${esc(l.condition)}${l.condition !== l.wantedCondition && !l.shortfall ? ` <em>(ordered ${esc(l.wantedCondition)})</em>` : ''}</td><td>${esc(l.orders)}</td></tr>`;
+  }
+  $('#pull-grid tbody').innerHTML = html;
 }
 $('#orders-grid').addEventListener('change', refreshPull);
 $('#fetch-orders').onclick = () => guarded('Fetching orders', async () => {
   const s = $('#since').value; orders = await window.api.fetchOrders(s ? new Date(s).toISOString() : undefined, $('#needs-shipping').checked);
   renderOrders(); status(`${orders.length} orders`);
 });
+$('#print-pull').onclick = () => window.print();
+$('#export-pack').onclick = () => guarded('Exporting', async () => { const p = await window.api.exportPackingList(selectedIds()); status(p ? 'Saved ' + p : ''); });
 $('#export-pull').onclick = () => guarded('Exporting', async () => { const p = await window.api.exportPullList(selectedIds()); status(p ? 'Saved ' + p : ''); });
 $('#apply-orders').onclick = () => {
   const ids = selectedIds(); if (!ids.length) return;

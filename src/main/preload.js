@@ -3,7 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('api', {
   listCards: call('cards:list'),
-  importManabox: call('cards:importManabox'),
+  importLocations: call('cards:importLocations'),
+  exportLocations: call('cards:exportLocations'),
   exportManabox: call('cards:exportManabox'),
   setQty: call('cards:setQty'),
   refreshPrices: call('cards:refreshPrices'),
@@ -14,6 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   testSettings: call('settings:test'),
   fetchOrders: call('orders:fetch'),
   pullList: call('orders:pullList'),
+  exportPackingList: call('orders:exportPackingList'),
   exportPullList: call('orders:exportPullList'),
   applyOrders: call('orders:apply'),
 });

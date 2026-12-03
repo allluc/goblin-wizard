@@ -21,3 +21,12 @@ tr.short td { color:#ff7b7b; }
 .split { display:grid; grid-template-columns:1fr 1.4fr; gap:16px; }
 #settings label { display:block; margin:10px 0; } #settings input { display:block; width:360px; margin-top:4px; }
 input.qty { width:56px; }
+em { color: #e0b44c; font-style: normal; }
+#pull-grid input[type=checkbox] { width: 16px; height: 16px; }
+@media print {
+  :root { color-scheme: light; --bg:#fff; --panel:#eee; --fg:#000; --mute:#444; --line:#bbb; --acc:#000; }
+  body { background:#fff; color:#000; }
+  nav, .toolbar, .hint, .split > div:first-child, #collection, #settings { display: none !important; }
+  #orders { display: block !important; } .split { display: block; }
+  th { position: static; } tr.group td { background:#ddd; color:#000; } tr.short td { color:#b00; }
+}
