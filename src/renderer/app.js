@@ -6,7 +6,7 @@ let sort = { key: 'name', dir: 1 };
 
 const COLS = [
   ['name', 'Name'], ['setCode', 'Set'], ['number', '#'], ['finish', 'Finish'], ['rarity', 'Rarity'],
-  ['condition', 'Condition'], ['language', 'Lang'], ['binder', 'Collection'], ['qty', 'Qty', true],
+  ['condition', 'Condition'], ['language', 'Lang'], ['binder', 'Location'], ['qty', 'Qty', true],
   ['price', 'Price', true], ['total', 'Total', true],
 ];
 const RARITY_ORDER = { common: 1, uncommon: 2, rare: 3, mythic: 4 };
@@ -94,11 +94,8 @@ $('#import-locations').onclick = () => guarded('Importing', async () => {
   if (!r) { status(''); return; }
   setCards(r.cards);
   const bad = r.results.filter((x) => x.error);
-  status(`Imported ${r.results.length - bad.length} location(s)`);
+  status(`Imported ${r.results.length - bad.length} location(s): ${r.results.filter((x) => !x.error).map((x) => x.location).join(', ')}`);
   if (bad.length) alert('Could not import:\n' + bad.map((x) => `${x.location}: ${x.error}`).join('\n'));
-});
-$('#export-locations').onclick = () => guarded('Exporting', async () => {
-  const r = await window.api.exportLocations(); status(r ? `Wrote ${r.files} file(s) to ${r.dir}` : '');
 });
 $('#export-mb').onclick = $('#export-mb2').onclick = () => guarded('Exporting', async () => {
   const p = await window.api.exportManabox(); status(p ? 'Saved ' + p : '');

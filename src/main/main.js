@@ -21,7 +21,7 @@ function getCreds() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1400, height: 900, title: 'Magic Collection',
+    width: 1400, height: 900, title: 'Goblin Wizard',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.removeMenu();
@@ -42,7 +42,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle('cards:list', () => store.data.cards);
 
-  // Each CSV's filename is its location. Re-importing a file replaces just that location.
+  // Imports only: each CSV's filename is stored as the Location of every card in it.
+  // Re-importing a file replaces just that location.
   ipcMain.handle('cards:importLocations', async () => {
     const { filePaths, canceled } = await dialog.showOpenDialog(win, { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile', 'multiSelections'] });
     if (canceled || !filePaths.length) return null;
@@ -60,16 +61,6 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('cards:exportManabox', () => saveCsv('manabox-collection.csv', exportManaboxCsv(store.data.cards)));
-
-  // One ManaBox-format CSV per location, named after the location, so each can be re-imported on its own.
-  ipcMain.handle('cards:exportLocations', async () => {
-    const { filePaths, canceled } = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
-    if (canceled || !filePaths[0]) return null;
-    const by = new Map();
-    for (const c of store.data.cards) by.set(c.binder, [...(by.get(c.binder) || []), c]);
-    for (const [loc, list] of by) fs.writeFileSync(path.join(filePaths[0], loc.replace(/[\\/:*?"<>|]/g, '_') + '.csv'), exportManaboxCsv(list));
-    return { dir: filePaths[0], files: by.size };
-  });
 
   ipcMain.handle('cards:setQty', (_e, id, qty) => {
     const c = store.data.cards.find((x) => x.id === id);

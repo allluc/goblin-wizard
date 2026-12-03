@@ -4,7 +4,6 @@ const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('api', {
   listCards: call('cards:list'),
   importLocations: call('cards:importLocations'),
-  exportLocations: call('cards:exportLocations'),
   exportManabox: call('cards:exportManabox'),
   setQty: call('cards:setQty'),
   refreshPrices: call('cards:refreshPrices'),

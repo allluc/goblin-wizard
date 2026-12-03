@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
-<title>Magic Collection</title>
+<title>Goblin Wizard</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,19 +18,18 @@
   <div class="toolbar">
     <button id="import-locations">Import location CSVs…</button>
     <button id="export-mb">Export ManaBox CSV</button>
-    <button id="export-locations">Export one CSV per location…</button>
     <button id="refresh-prices">Refresh prices (Scryfall)</button>
   </div>
   <div class="toolbar">
     <input id="q" type="search" placeholder="Search name…">
-    <select id="f-binder"><option value="">All collections</option></select>
+    <select id="f-binder"><option value="">All locations</option></select>
     <select id="f-set"><option value="">All sets</option></select>
     <select id="f-rarity"><option value="">All rarities</option></select>
     <select id="f-finish"><option value="">Any finish</option></select>
     <select id="f-cond"><option value="">Any condition</option></select>
-    <label><input id="group" type="checkbox"> Group by collection</label>
+    <label><input id="group" type="checkbox"> Group by location</label>
   </div>
-  <p class="hint">Each CSV's file name is its location. Importing a file replaces that location only.</p>
+  <p class="hint">The file name of each imported CSV is stored in every card's Location cell. Re-importing a file replaces that location only.</p>
   <div id="summary"></div>
   <table id="grid"><thead></thead><tbody></tbody></table>
   <div id="pager"></div>
@@ -47,7 +46,7 @@
     <button id="apply-orders">Apply selected to inventory</button>
     <button id="export-mb2">Export ManaBox CSV</button>
   </div>
-  <p class="hint">Tick the orders to batch together. The pick sheet combines them, grouped by location, and shows which order each copy is for. The packing list is the same cards grouped by order for sorting afterwards. After pulling, “Apply” subtracts the cards (each order once); then export your location CSVs back to ManaBox.</p>
+  <p class="hint">Tick the orders to batch together. The pick sheet combines them, grouped by location, and shows which order each copy is for. The packing list is the same cards grouped by order for sorting afterwards. After pulling, “Apply” subtracts the cards (each order once); then export the ManaBox CSV.</p>
   <div class="split">
     <div><h3>Orders</h3><table id="orders-grid"><thead><tr><th></th><th>Order</th><th>Date</th><th>Status</th><th>Items</th><th>Applied</th></tr></thead><tbody></tbody></table></div>
     <div><h3 id="pull-title">Pick sheet</h3><table id="pull-grid"><thead><tr><th>✓</th><th>Qty</th><th>Card</th><th>Set</th><th>#</th><th>Finish</th><th>Cond.</th><th>For orders</th></tr></thead><tbody></tbody></table></div>
