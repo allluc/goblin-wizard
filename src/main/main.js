@@ -91,6 +91,13 @@ app.whenReady().then(() => {
     return true;
   });
 
+  ipcMain.handle('settings:clearToken', () => { store.data.settings.token = ''; store.save(); return true; });
+  ipcMain.handle('settings:test', async () => {
+    const { email, token } = getCreds();
+    await fetchOrders({ email, token, limit: 1, maxPages: 1 });
+    return true;
+  });
+
   ipcMain.handle('orders:fetch', async (_e, since) => {
     ordersCache = await fetchOrders({ ...getCreds(), since });
     return ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));

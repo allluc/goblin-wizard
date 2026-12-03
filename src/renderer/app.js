@@ -139,6 +139,10 @@ $('#save-settings').onclick = () => guarded('Saving', async () => {
   await window.api.setSettings({ email: $('#mp-email').value, token: $('#mp-token').value });
   $('#mp-token').value = ''; status('Saved'); loadSettings();
 });
+$('#test-settings').onclick = () => guarded('Testing', async () => {
+  await window.api.testSettings(); status('Mana Pool connection OK');
+});
+$('#clear-token').onclick = () => guarded('Removing', async () => { await window.api.clearToken(); status('Token removed'); loadSettings(); });
 async function loadSettings() {
   const s = await window.api.getSettings(); $('#mp-email').value = s.email;
   $('#settings-note').textContent = (s.hasToken ? 'A token is saved. ' : 'No token saved. ') +
