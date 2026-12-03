@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, cardKey } = require('./manabox');
-const { fetchOrders } = require('./manapool');
+const { fetchOrders, testConnection } = require('./manapool');
 const { buildPullList, pullListCsv, applyOrders } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
 
@@ -93,13 +93,11 @@ app.whenReady().then(() => {
 
   ipcMain.handle('settings:clearToken', () => { store.data.settings.token = ''; store.save(); return true; });
   ipcMain.handle('settings:test', async () => {
-    const { email, token } = getCreds();
-    await fetchOrders({ email, token, limit: 1, maxPages: 1 });
-    return true;
+    return testConnection(getCreds());
   });
 
-  ipcMain.handle('orders:fetch', async (_e, since) => {
-    ordersCache = await fetchOrders({ ...getCreds(), since });
+  ipcMain.handle('orders:fetch', async (_e, since, needsShipping) => {
+    ordersCache = await fetchOrders({ ...getCreds(), since, needsShipping });
     return ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));
   });
 

@@ -106,9 +106,9 @@ $('#refresh-prices').onclick = () => guarded('Fetching prices', async () => { se
 // ---- orders
 const selectedIds = () => [...document.querySelectorAll('#orders-grid input:checked')].map((i) => i.value);
 function renderOrders() {
-  $('#orders-grid tbody').innerHTML = orders.map((o) => `<tr><td><input type="checkbox" value="${esc(o.id)}" ${o.applied || /ship|fulfill|complete|cancel/.test(o.status) ? '' : 'checked'}></td>
+  $('#orders-grid tbody').innerHTML = orders.map((o) => `<tr><td><input type="checkbox" value="${esc(o.id)}" ${o.applied || /shipped|delivered|refunded|replaced/.test(o.status) ? '' : 'checked'}></td>
     <td>${esc(o.label || o.id)}</td><td>${esc(o.createdAt.slice(0, 10))}</td><td>${esc(o.status)}</td>
-    <td>${o.items.reduce((n, i) => n + i.qty, 0)}</td><td>${o.applied ? '✓' : ''}</td></tr>`).join('');
+    <td>${o.items.reduce((n, i) => n + i.qty, 0)}${o.otherItems ? ` (+${o.otherItems} non-card)` : ''}</td><td>${o.applied ? '✓' : ''}</td></tr>`).join('');
   refreshPull();
 }
 async function refreshPull() {
@@ -119,7 +119,7 @@ async function refreshPull() {
 }
 $('#orders-grid').addEventListener('change', refreshPull);
 $('#fetch-orders').onclick = () => guarded('Fetching orders', async () => {
-  const s = $('#since').value; orders = await window.api.fetchOrders(s ? new Date(s).toISOString() : undefined);
+  const s = $('#since').value; orders = await window.api.fetchOrders(s ? new Date(s).toISOString() : undefined, $('#needs-shipping').checked);
   renderOrders(); status(`${orders.length} orders`);
 });
 $('#export-pull').onclick = () => guarded('Exporting', async () => { const p = await window.api.exportPullList(selectedIds()); status(p ? 'Saved ' + p : ''); });

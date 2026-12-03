@@ -1,7 +1,8 @@
 'use strict';
 // Fetch market prices from Scryfall's /cards/collection (75 ids per request, polite rate limit).
 async function fetchPrices(scryfallIds, { fetchImpl = fetch, onProgress, delayMs = 120 } = {}) {
-  const ids = [...new Set(scryfallIds.filter(Boolean))];
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i; // one malformed id 400s the whole batch
+  const ids = [...new Set(scryfallIds.filter((id) => UUID.test(id || '')))];
   const prices = {};
   for (let i = 0; i < ids.length; i += 75) {
     const res = await fetchImpl('https://api.scryfall.com/cards/collection', {

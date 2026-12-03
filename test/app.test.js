@@ -24,13 +24,18 @@ test('manabox import merges dupes and round-trips', () => {
 });
 
 const order = {
-  id: 'o1', label: 'ABC123', created_at: '2026-01-01T00:00:00Z',
-  items: [{ quantity: 5, price_cents: 100, product: { type: 'mtg_single', single: { name: 'Sol Ring', set: 'C21', number: '263', scryfall_id: 'abc', condition_id: 'NM', finish_id: 'NF', language_id: 'EN' } } }],
+  id: 'o1', label: 'ABC123', created_at: '2026-01-01T00:00:00Z', latest_fulfillment_status: null, shipping_method: 'first_class',
+  items: [
+    { quantity: 5, price_cents: 100, product_type: 'mtg_single', product: { type: 'mtg_single', single: { name: 'Sol Ring', set: 'C21', number: '263', scryfall_id: 'abc', condition_id: 'NM', finish_id: 'NF', language_id: 'EN' } } },
+    { quantity: 1, price_cents: 9000, product_type: 'mtg_sealed', product: { type: 'mtg_sealed', single: null } },
+  ],
 };
 
 test('normalizeOrder', () => {
   const o = normalizeOrder(order);
-  assert.deepStrictEqual([o.items[0].setCode, o.items[0].condition, o.items[0].finish, o.items[0].language, o.status], ['c21', 'near_mint', 'normal', 'en', 'pending']);
+  assert.deepStrictEqual([o.items[0].setCode, o.items[0].condition, o.items[0].finish, o.items[0].language, o.status], ['c21', 'near_mint', 'normal', 'en', 'needs shipping']);
+  assert.strictEqual(o.items.length, 1);
+  assert.strictEqual(o.otherItems, 1); // sealed product is not a card
 });
 
 test('pull list prefers exact condition, falls back, flags shortfall', () => {
@@ -52,11 +57,30 @@ test('applyOrders decrements and reports unmatched', () => {
   assert.strictEqual(again[0].missing, 4); // only 1 LP copy left of the 5 wanted
 });
 
-test('fetchOrders paginates and sends auth headers', async () => {
-  const seen = [];
-  const fetchImpl = async (url, opts) => { seen.push([url.toString(), opts.headers]); return { ok: true, status: 200, json: async () => ({ orders: seen.length === 1 ? Array(2).fill(order) : [order] }) }; };
-  const out = await fetchOrders({ email: 'e', token: 't', limit: 2, fetchImpl });
-  assert.strictEqual(out.length, 3);
-  assert.strictEqual(seen[0][1]['X-ManaPool-Access-Token'], 't');
+test('fetchOrders: cursor paging, per-order detail, 429 retry, auth headers', async () => {
+  const calls = []; let throttled = false;
+  const fetchImpl = async (url, opts) => {
+    const u = new URL(url); calls.push(u.pathname + u.search); assert.strictEqual(opts.headers['X-ManaPool-Access-Token'], 't');
+    const json = (b) => ({ ok: true, status: 200, json: async () => b });
+    if (u.pathname.endsWith('/seller/orders')) {
+      return u.searchParams.get('cursor') === 'c2' ? json({ orders: [{ id: 'o2' }], pagination: { limit: 1, next_cursor: null } })
+        : json({ orders: [{ id: 'o1' }], pagination: { limit: 1, next_cursor: 'c2' } });
+    }
+    if (!throttled) { throttled = true; return { ok: false, status: 429 }; }
+    return json({ order: { ...order, id: u.pathname.split('/').pop() } });
+  };
+  const out = await fetchOrders({ email: 'e', token: 't', limit: 1, needsShipping: true, fetchImpl, sleep: async () => {} });
+  assert.deepStrictEqual(out.map((o) => o.id), ['o1', 'o2']);
+  assert.ok(calls[0].includes('needs_shipping=true'));
   await assert.rejects(fetchOrders({ email: '', token: '' }), /required/);
+  await assert.rejects(fetchOrders({ email: 'e', token: 't', fetchImpl: async () => ({ ok: false, status: 401 }) }), /credentials/);
+});
+
+test('scryfall: malformed ids are filtered so one bad id cannot 400 the batch', async () => {
+  const { fetchPrices } = require('../src/main/scryfall');
+  const sent = [];
+  const fetchImpl = async (_u, o) => { sent.push(JSON.parse(o.body).identifiers); return { ok: true, json: async () => ({ data: [{ id: '4cbc6901-6a4a-4d0a-83ea-7eefa3b35021', prices: { usd: '1.84', usd_foil: null } }] }) }; };
+  const p = await fetchPrices(['4cbc6901-6a4a-4d0a-83ea-7eefa3b35021', 'garbage', '', '00000000-0000-0000-0000-000000000000'], { fetchImpl });
+  assert.strictEqual(sent[0].length, 1);
+  assert.strictEqual(p['4cbc6901-6a4a-4d0a-83ea-7eefa3b35021'].normal, 1.84);
 });
