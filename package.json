@@ -1,0 +1,20 @@
+{
+  "name": "goblin-wizard",
+  "version": "0.1.0",
+  "description": "MTG collection manager with ManaBox CSV import/export and Mana Pool order sync",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.example.magiccollection",
+    "files": ["src/**/*", "package.json"]
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,22 @@
+'use strict';
+// Fetch market prices from Scryfall's /cards/collection (75 ids per request, polite rate limit).
+async function fetchPrices(scryfallIds, { fetchImpl = fetch, onProgress, delayMs = 120 } = {}) {
+  const ids = [...new Set(scryfallIds.filter(Boolean))];
+  const prices = {};
+  for (let i = 0; i < ids.length; i += 75) {
+    const res = await fetchImpl('https://api.scryfall.com/cards/collection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'MagicCollectionApp/0.1' },
+      body: JSON.stringify({ identifiers: ids.slice(i, i + 75).map((id) => ({ id })) }),
+    });
+    if (!res.ok) throw new Error(`Scryfall error: HTTP ${res.status}`);
+    for (const c of (await res.json()).data || []) {
+      prices[c.id] = { normal: num(c.prices?.usd), foil: num(c.prices?.usd_foil), etched: num(c.prices?.usd_etched) };
+    }
+    onProgress?.(Math.min(i + 75, ids.length), ids.length);
+    if (i + 75 < ids.length) await new Promise((r) => setTimeout(r, delayMs));
+  }
+  return prices;
+}
+const num = (v) => (v == null ? null : Number(v));
+module.exports = { fetchPrices };
