@@ -1,7 +1,8 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('api', {
+  pathForFile: (file) => webUtils.getPathForFile(file),
   listCards: call('cards:list'),
   importLocations: call('cards:importLocations'),
   exportManabox: call('cards:exportManabox'),

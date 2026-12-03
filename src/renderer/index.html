@@ -2,66 +2,110 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
 <title>Goblin Wizard</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<nav>
-  <button data-tab="collection" class="active">Collection</button>
-  <button data-tab="orders">Orders &amp; Pull List</button>
-  <button data-tab="settings">Settings</button>
-  <span id="status"></span>
-</nav>
+<header class="top">
+  <div class="brand"><span class="logo">🧙</span> Goblin Wizard</div>
+  <nav>
+    <button data-tab="collection" class="active">Inventory</button>
+    <button data-tab="orders">Orders <span id="order-badge" class="badge" hidden></span></button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <div id="status" class="status" role="status"></div>
+</header>
 
-<section id="collection" class="tab active">
-  <div class="toolbar">
-    <button id="import-locations">Import location CSVs…</button>
-    <button id="export-mb">Export ManaBox CSV</button>
-    <button id="refresh-prices">Refresh prices (Scryfall)</button>
-  </div>
-  <div class="toolbar">
-    <input id="q" type="search" placeholder="Search name…">
-    <select id="f-binder"><option value="">All locations</option></select>
-    <select id="f-set"><option value="">All sets</option></select>
-    <select id="f-rarity"><option value="">All rarities</option></select>
-    <select id="f-finish"><option value="">Any finish</option></select>
-    <select id="f-cond"><option value="">Any condition</option></select>
-    <label><input id="group" type="checkbox"> Group by location</label>
-  </div>
-  <p class="hint">The file name of each imported CSV is stored in every card's Location cell. Re-importing a file replaces that location only.</p>
-  <div id="summary"></div>
-  <table id="grid"><thead></thead><tbody></tbody></table>
-  <div id="pager"></div>
-</section>
+<!-- ============ INVENTORY ============ -->
+<main id="collection" class="tab active">
+  <aside class="sidebar">
+    <button id="import-locations" class="btn primary wide">＋ Import location CSVs</button>
+    <p class="muted small">Or drag CSV files anywhere onto this window. Each file name becomes a Location.</p>
+    <div class="side-actions">
+      <button id="refresh-prices" class="btn wide">Refresh prices</button>
+      <button id="export-mb" class="btn wide">Export for ManaBox</button>
+    </div>
+    <h4>Locations</h4>
+    <ul id="locations" class="loc-list"></ul>
+  </aside>
+  <section class="content">
+    <div id="empty" class="empty" hidden>
+      <div class="empty-art">🗃️</div>
+      <h2>Bring in your inventory</h2>
+      <p>Drop your ManaBox CSV files here — one per binder, box or shelf.<br>The file name becomes the card's <b>Location</b>, so name them the way you find them (e.g. <i>Trade Binder.csv</i>).</p>
+      <button id="empty-import" class="btn primary">Choose CSV files…</button>
+    </div>
+    <div id="inv">
+      <div class="stats" id="stats"></div>
+      <div class="toolbar">
+        <input id="q" type="search" placeholder="Search cards…  ( / )" autocomplete="off">
+        <select id="f-set"><option value="">All sets</option></select>
+        <select id="f-rarity"><option value="">All rarities</option></select>
+        <select id="f-finish"><option value="">Any finish</option></select>
+        <select id="f-cond"><option value="">Any condition</option></select>
+        <label class="switch"><input id="group" type="checkbox"> Group by location</label>
+      </div>
+      <div class="table-wrap"><table id="grid"><thead></thead><tbody></tbody></table></div>
+      <div id="pager"></div>
+    </div>
+  </section>
+</main>
 
-<section id="orders" class="tab">
-  <div class="toolbar">
-    <button id="fetch-orders">Fetch Mana Pool orders</button>
-    <label>Since <input id="since" type="date"></label>
-    <label><input id="needs-shipping" type="checkbox" checked> Only orders needing shipping</label>
-    <button id="print-pull">Print pick sheet</button>
-    <button id="export-pull">Export pick sheet CSV</button>
-    <button id="export-pack">Export packing list CSV</button>
-    <button id="apply-orders">Apply selected to inventory</button>
-    <button id="export-mb2">Export ManaBox CSV</button>
-  </div>
-  <p class="hint">Tick the orders to batch together. The pick sheet combines them, grouped by location, and shows which order each copy is for. The packing list is the same cards grouped by order for sorting afterwards. After pulling, “Apply” subtracts the cards (each order once); then export the ManaBox CSV.</p>
-  <div class="split">
-    <div><h3>Orders</h3><table id="orders-grid"><thead><tr><th></th><th>Order</th><th>Date</th><th>Status</th><th>Items</th><th>Applied</th></tr></thead><tbody></tbody></table></div>
-    <div><h3 id="pull-title">Pick sheet</h3><table id="pull-grid"><thead><tr><th>✓</th><th>Qty</th><th>Card</th><th>Set</th><th>#</th><th>Finish</th><th>Cond.</th><th>For orders</th></tr></thead><tbody></tbody></table></div>
-  </div>
-</section>
+<!-- ============ ORDERS ============ -->
+<main id="orders" class="tab">
+  <section class="panel">
+    <div class="panel-head"><span class="step">1</span><h3>Get orders</h3></div>
+    <div class="toolbar">
+      <button id="fetch-orders" class="btn primary">Fetch Mana Pool orders</button>
+      <label class="switch"><input id="needs-shipping" type="checkbox" checked> Only needing shipping</label>
+      <label class="small muted">Since <input id="since" type="date"></label>
+    </div>
+    <div id="orders-empty" class="empty small-empty">Fetch your orders, then tick the ones you want to pick together.</div>
+    <div id="orders-list" class="orders-list"></div>
+    <div class="row-between" id="orders-tools" hidden>
+      <span class="muted small"><a href="#" id="sel-all">Select all</a> · <a href="#" id="sel-none">None</a></span>
+      <span id="orders-summary" class="muted small"></span>
+    </div>
+  </section>
 
-<section id="settings" class="tab">
-  <h3>Mana Pool</h3>
-  <label>Account email <input id="mp-email" type="email"></label>
-  <label>API access token <input id="mp-token" type="password" placeholder="(unchanged)"></label>
-  <button id="save-settings">Save</button>
-  <button id="test-settings">Test connection</button>
-  <button id="clear-token">Remove saved token</button>
-  <p id="settings-note" class="hint"></p>
-</section>
+  <section class="panel wide-panel">
+    <div class="panel-head"><span class="step">2</span><h3 id="pull-title">Pick sheet</h3>
+      <span class="spacer"></span>
+      <button id="print-pull" class="btn primary">Print pick sheet</button>
+      <button id="export-pull" class="btn">Pick sheet CSV</button>
+      <button id="export-pack" class="btn">Packing list CSV</button>
+    </div>
+    <div id="pull-empty" class="empty small-empty">Your combined pick sheet appears here, grouped by Location.</div>
+    <div class="table-wrap"><table id="pull-grid" hidden><thead><tr><th class="tick">✓</th><th class="num">Qty</th><th>Card</th><th>Set</th><th>#</th><th>Cond.</th><th>For order</th></tr></thead><tbody></tbody></table></div>
+
+    <div class="panel-head after"><span class="step">3</span><h3>After pulling</h3></div>
+    <div class="toolbar">
+      <button id="apply-orders" class="btn warn">Remove picked cards from inventory</button>
+      <button id="export-mb2" class="btn">Export for ManaBox</button>
+      <span class="muted small">Each order is only ever subtracted once.</span>
+    </div>
+  </section>
+</main>
+
+<!-- ============ SETTINGS ============ -->
+<main id="settings" class="tab">
+  <section class="panel narrow">
+    <div class="panel-head"><h3>Mana Pool</h3><span id="conn" class="pill"></span></div>
+    <label class="field">Account email <input id="mp-email" type="email" autocomplete="off"></label>
+    <label class="field">API access token <input id="mp-token" type="password" placeholder="Leave blank to keep the saved token" autocomplete="off"></label>
+    <div class="toolbar">
+      <button id="save-settings" class="btn primary">Save</button>
+      <button id="test-settings" class="btn">Test connection</button>
+      <button id="clear-token" class="btn danger">Remove token</button>
+    </div>
+    <p id="settings-note" class="muted small"></p>
+  </section>
+</main>
+
+<div id="drop" class="drop" hidden><div>Drop CSV files to import locations</div></div>
+<dialog id="modal"><form method="dialog"><h3 id="modal-title"></h3><div id="modal-body"></div><div class="modal-actions"><button class="btn primary">OK</button></div></form></dialog>
+<div id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>
 </html>

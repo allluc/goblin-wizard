@@ -44,9 +44,14 @@ app.whenReady().then(() => {
 
   // Imports only: each CSV's filename is stored as the Location of every card in it.
   // Re-importing a file replaces just that location.
-  ipcMain.handle('cards:importLocations', async () => {
-    const { filePaths, canceled } = await dialog.showOpenDialog(win, { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile', 'multiSelections'] });
-    if (canceled || !filePaths.length) return null;
+  // `paths` comes from drag-and-drop; without it we show the file picker.
+  ipcMain.handle('cards:importLocations', async (_e, paths) => {
+    let filePaths = (paths || []).filter((p) => /\.csv$/i.test(p));
+    if (!filePaths.length) {
+      const r = await dialog.showOpenDialog(win, { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile', 'multiSelections'] });
+      if (r.canceled || !r.filePaths.length) return null;
+      filePaths = r.filePaths;
+    }
     const results = [];
     for (const fp of filePaths) {
       const location = path.basename(fp, path.extname(fp));
