@@ -17,6 +17,12 @@
   <div id="status" class="status" role="status"></div>
   <button id="log-btn" class="btn logbtn" type="button" title="View or download the diagnostic log">Log <span id="log-badge" class="badge err" hidden></span></button>
 </header>
+<div id="update-banner" class="update" role="status" hidden>
+  <span id="update-text"></span><span class="spacer"></span>
+  <button id="update-notes" class="btn" type="button" hidden>What's new</button>
+  <button id="update-go" class="btn primary" type="button"></button>
+  <button id="update-later" class="btn" type="button">Later</button>
+</div>
 
 <!-- ============ INVENTORY ============ -->
 <main id="collection" class="tab active">
@@ -102,6 +108,14 @@
     </div>
     <p id="settings-note" class="muted small"></p>
   </section>
+  <section class="panel narrow">
+    <div class="panel-head"><h3>Updates</h3><span id="app-version" class="pill"></span></div>
+    <p id="upd-status" class="muted small">Checking is optional and nothing about you is sent. The app only asks GitHub whether a newer version exists.</p>
+    <div class="toolbar">
+      <button id="check-update" class="btn" type="button">Check for updates</button>
+      <label class="switch"><input id="auto-update" type="checkbox"> Check when the app starts</label>
+    </div>
+  </section>
 </main>
 
 <div id="drop" class="drop" hidden><div>Drop CSV files to import locations</div></div>
@@ -112,7 +126,9 @@
   <ul id="log-list" class="log-list"></ul>
   <div class="modal-actions row">
     <button class="btn" id="log-folder" type="button">Open log folder</button>
+    <button class="btn" id="log-copy" type="button">Copy report</button>
     <span class="spacer"></span>
+    <button class="btn" id="log-report" type="button" title="Opens a pre-filled problem report on GitHub in your browser">Report on GitHub</button>
     <button class="btn" id="log-close" type="button">Close</button>
     <button class="btn primary" id="log-download" type="button">Download log</button>
   </div>

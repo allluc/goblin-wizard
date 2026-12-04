@@ -35,6 +35,11 @@ jobs:
       - name: Build Windows installer and portable exe
         run: npx electron-builder --win --x64 --publish never
 
+      - name: Update metadata must exist (the in-app updater reads latest.yml)
+        run: |
+          test -f release/latest.yml || { echo "::error::release/latest.yml was not generated; installed copies would never see this version."; ls release; exit 1; }
+          cat release/latest.yml
+
       - name: Checksums
         run: |
           cd release
@@ -55,6 +60,8 @@ jobs:
           name: goblin-wizard-windows
           path: |
             release/GoblinWizard-*.exe
+            release/*.blockmap
+            release/latest.yml
             release/SHA256SUMS.txt
             release-notes.md
 
@@ -67,6 +74,8 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             release/GoblinWizard-*.exe
+            release/*.blockmap
+            release/latest.yml
             release/SHA256SUMS.txt
 
       - name: Upload build diagnostics (only if something failed)

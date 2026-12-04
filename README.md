@@ -52,3 +52,18 @@ Tip: start commit subjects with `feat:`, `fix:` or `chore:` and the notes sort t
 ## Diagnostic log
 
 The **Log** button in the top-right corner opens recent events, and **Download log** saves a full report as a text file. The log records app events, every Mana Pool / Scryfall request (method, path, status, timing; never credentials), imports, and every error with its stack trace. A red badge shows how many errors happened this session. Tokens, emails and your user folder are stripped automatically. Files are kept in the app's data folder under `logs/` (1 MB each, 3 rotated).
+
+## Sharing the app (installing, updating, reporting problems)
+
+**Install.** Download from the repository's *Releases* page: the installer (`GoblinWizard-<ver>-nsis.exe`) updates itself; the portable `.exe` runs without installing but cannot update itself (it will tell you when a new version exists and link to the download). Windows shows a SmartScreen warning because the app is not code-signed: choose **More info**, then **Run anyway**.
+
+**Updates.** Installed copies check GitHub for a newer release when the app starts (turn off in Settings, Updates) and show a banner: **What's new**, **Download and install**, **Later**. After downloading, **Restart and install** finishes it. Nothing is downloaded without a click. The check only asks GitHub for the latest release; it sends no account, inventory or usage data. Releases need `latest.yml` and the `.blockmap` file attached, which the release workflow does. The first release you hand out must already contain the updater, so tag a release before giving the app to anyone.
+
+**When something breaks.** The **Log** button (top-right) offers:
+- **Download log**, a text file to send you,
+- **Copy report**, the same text on the clipboard for pasting into a message,
+- **Report on GitHub**, which opens a pre-filled issue (version, OS and the last errors only) in the browser to attach the log to.
+
+Nothing is sent automatically. The log removes tokens, emails and the user folder, but can include location names and the names of cards that did not match an order.
+
+Test hooks (environment variables, used by the end-to-end tests): `GW_MANAPOOL_BASE` points the Mana Pool client elsewhere, `GW_UPDATE_API` points the update check at another GitHub-API-shaped server.

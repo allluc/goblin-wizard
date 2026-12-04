@@ -45,7 +45,21 @@
     "linux": {
       "target": "AppImage",
       "icon": "build/icon.png"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "allluc",
+        "repo": "goblin-wizard"
+      }
+    ]
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "repository": "github:allluc/goblin-wizard",
+  "homepage": "https://github.com/allluc/goblin-wizard",
+  "bugs": "https://github.com/allluc/goblin-wizard/issues",
+  "author": "allluc"
 }

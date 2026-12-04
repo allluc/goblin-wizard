@@ -1,0 +1,24 @@
+name: Bug report
+description: Something broke or looks wrong
+title: "Bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In the app, click **Log** (top-right), then **Download log**, and drag that file into the box below.
+        The log has tokens, emails and your user folder removed automatically. It can include location names and the names of cards that could not be matched to an order, so skim it first if that matters to you.
+  - type: textarea
+    id: what
+    attributes:
+      label: What were you doing, and what happened?
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown in Settings under Updates.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file or pasted report

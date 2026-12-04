@@ -2,6 +2,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('api', {
+  updateState: call('update:state'), checkUpdate: call('update:check'), downloadUpdate: call('update:download'),
+  installUpdate: call('update:install'), openUpdatePage: call('update:openPage'), setAutoUpdate: call('settings:setAutoUpdate'),
+  onUpdateState: (cb) => ipcRenderer.on('update:state', (_e, s) => cb(s)),
+  copyLog: call('log:copy'), reportProblem: call('log:report'),
   logStatus: call('log:status'),
   logRecent: call('log:recent'),
   logRenderer: call('log:renderer'),

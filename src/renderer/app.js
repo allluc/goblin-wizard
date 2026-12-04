@@ -43,6 +43,8 @@ async function openLog() {
 $('#log-btn').onclick = openLog;
 $('#log-close').onclick = () => $('#logmodal').close();
 $('#log-folder').onclick = () => window.api.openLogFolder();
+$('#log-copy').onclick = () => guarded(async () => { await window.api.copyLog(); toast('Report copied. Paste it into a message or email.', 'good'); });
+$('#log-report').onclick = () => guarded(async () => { await window.api.reportProblem(); toast('Opened the problem report in your browser. Attach the downloaded log there.', 'good'); });
 $('#log-download').onclick = () => guarded(async () => { const p = await window.api.saveLog(); if (p) { toast('Log saved to ' + p, 'good'); $('#logmodal').close(); } });
 // Anything the UI itself throws is recorded too.
 addEventListener('error', (e) => { window.api.logRenderer('error', `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`).then(refreshLogBadge); });
@@ -224,9 +226,46 @@ $('#apply-orders').onclick = () => {
   });
 };
 
+// ---------- updates
+let dismissedFor = '';
+function renderUpdate(s) {
+  const b = $('#update-banner'), show = (on) => { b.hidden = !on; document.documentElement.style.setProperty('--banner', on ? b.offsetHeight + 'px' : '0px'); };
+  $('#upd-status').textContent = ({
+    checking: 'Checking…', none: `You're up to date (version ${s.current}).`, error: s.error || 'Update check failed.',
+    available: `Version ${s.version} is available.`, downloading: `Downloading… ${s.percent || 0}%`, ready: `Version ${s.version} is ready to install.`,
+  })[s.status] || $('#upd-status').textContent;
+  const auto = s.mode === 'auto';
+  $('#update-notes').hidden = !s.notes;
+  if (s.status === 'available' && s.version !== dismissedFor) {
+    $('#update-text').innerHTML = `<b>Version ${esc(s.version)}</b> is available. You have ${esc(s.current)}.`;
+    $('#update-go').textContent = auto ? 'Download and install' : 'Open download page'; $('#update-go').hidden = false; $('#update-later').hidden = false; show(true);
+  } else if (s.status === 'downloading') {
+    $('#update-text').textContent = `Downloading update… ${s.percent || 0}%`; $('#update-go').hidden = true; $('#update-later').hidden = true; show(true);
+  } else if (s.status === 'ready') {
+    $('#update-text').innerHTML = `<b>Version ${esc(s.version)}</b> is ready. The app restarts to finish installing.`;
+    $('#update-go').textContent = 'Restart and install'; $('#update-go').hidden = false; $('#update-later').hidden = false; show(true);
+  } else show(false);
+}
+$('#update-go').onclick = () => guarded(async () => {
+  const s = await window.api.updateState();
+  if (s.status === 'ready') await window.api.installUpdate();
+  else if (s.mode === 'auto') await window.api.downloadUpdate();
+  else await window.api.openUpdatePage();
+});
+$('#update-later').onclick = async () => { const s = await window.api.updateState(); dismissedFor = s.version || ''; renderUpdate(s); };
+$('#update-notes').onclick = async () => { const s = await window.api.updateState(); modal(`What's new in ${s.version}`, `<pre class="notes">${esc(s.notes)}</pre>`); };
+$('#check-update').onclick = () => guarded(async () => {
+  dismissedFor = ''; const s = await window.api.checkUpdate();
+  if (s.status === 'none') toast(`You're up to date (version ${s.current}).`, 'good');
+  else if (s.status === 'error') { toast(s.error, 'error', { label: 'View log', fn: openLog }); refreshLogBadge(); }
+});
+$('#auto-update').onchange = (e) => guarded(() => window.api.setAutoUpdate(e.target.checked));
+window.api.onUpdateState(renderUpdate);
+
 // ---------- settings
 async function loadSettings() {
   const s = await window.api.getSettings(); $('#mp-email').value = s.email || '';
+  $('#app-version').textContent = 'v' + s.version; $('#auto-update').checked = s.autoUpdate;
   $('#conn').textContent = s.hasToken ? 'Token saved' : 'Not connected'; $('#conn').className = 'pill ' + (s.hasToken ? 'good' : '');
   $('#settings-note').textContent = s.hasToken ? (s.encrypted ? 'Your token is encrypted with your system keychain.' : 'System encryption is unavailable, so the token is stored unencrypted in your user profile.') : 'Create an access token in your Mana Pool seller settings and paste it here.';
 }
@@ -237,4 +276,4 @@ $('#save-settings').onclick = () => guarded(async () => {
 $('#test-settings').onclick = () => guarded(async () => { await window.api.testSettings(); toast('Connected to Mana Pool', 'good'); });
 $('#clear-token').onclick = () => guarded(async () => { await window.api.clearToken(); toast('Token removed'); loadSettings(); });
 
-(async () => { setCards(await window.api.listCards()); loadSettings(); refreshLogBadge(); })();
+(async () => { setCards(await window.api.listCards()); loadSettings(); refreshLogBadge(); renderUpdate(await window.api.updateState()); })();

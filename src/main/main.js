@@ -1,16 +1,19 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell, clipboard } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Logger } = require('./logger');
+const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, cardKey } = require('./manabox');
 const { fetchOrders, testConnection } = require('./manapool');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
 
-let store, win, log, ordersCache = [];
+let store, win, log, updater, ordersCache = [];
+const PKG = require('../../package.json');
+const REPO = String(PKG.repository).replace(/^github:/, '');
 
 // fetch wrapper: records method, path and status only (never headers, so no credentials) and timing.
 const loggedFetch = (url, opts = {}) => {
@@ -72,6 +75,7 @@ app.whenReady().then(() => {
       Electron: `${process.versions.electron} (Chrome ${process.versions.chrome}, Node ${process.versions.node})`,
       System: `${process.platform} ${process.arch}, ${os.type()} ${os.release()}`,
       Locale: app.getLocale(),
+      Install: `${app.isPackaged ? 'installed' : 'development'}${process.env.PORTABLE_EXECUTABLE_FILE ? ' (portable)' : ''}`,
       Inventory: `${store.data.cards.length} rows, ${new Set(store.data.cards.map((c) => c.binder)).size} locations`,
       Orders: `${ordersCache.length} loaded, ${store.data.appliedOrders.length} applied`,
       'Mana Pool': `${store.data.settings.token ? 'token saved' : 'no token'}${store.data.settings.encrypted ? ' (encrypted)' : ''}`,
@@ -129,7 +133,8 @@ app.whenReady().then(() => {
     return store.data.cards;
   });
 
-  handle('settings:get', () => ({ email: store.data.settings.email, hasToken: !!store.data.settings.token, encrypted: safeStorage.isEncryptionAvailable() }));
+  handle('settings:get', () => ({ email: store.data.settings.email, hasToken: !!store.data.settings.token, encrypted: safeStorage.isEncryptionAvailable(), autoUpdate: store.data.settings.autoUpdate !== false, version: app.getVersion() }));
+  handle('settings:setAutoUpdate', (_e, on) => { store.data.settings.autoUpdate = !!on; store.save(); log.info('settings', `check for updates on start: ${!!on}`); return !!on; });
   handle('settings:set', (_e, { email, token }) => {
     const s = store.data.settings;
     s.email = (email || '').trim();
@@ -173,6 +178,25 @@ app.whenReady().then(() => {
     return { applied: orders.length, unmatched, cards: store.data.cards };
   });
 
+  // ---- updates. Installed Windows/AppImage builds update themselves; portable and dev builds only get a notice + download link.
+  const canAuto = app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE && !process.env.GW_UPDATE_API &&
+    (process.platform === 'win32' || (process.platform === 'linux' && !!process.env.APPIMAGE));
+  updater = new Updater({
+    currentVersion: app.getVersion(), repo: REPO, log, canAuto, apiBase: process.env.GW_UPDATE_API || 'https://api.github.com', // env override: test hook
+    autoUpdater: canAuto ? require('electron-updater').autoUpdater : null,
+  });
+  updater.on('state', (s) => { if (win && !win.isDestroyed()) win.webContents.send('update:state', s); });
+  handle('update:state', () => updater.state);
+  handle('update:check', () => updater.check());
+  handle('update:download', () => updater.download());
+  handle('update:install', () => updater.install());
+  handle('update:openPage', () => {
+    const url = updater.state.url || `https://github.com/${REPO}/releases/latest`;
+    if (!/^https:\/\/github\.com\//.test(url) && !process.env.GW_UPDATE_API) throw new Error('Refusing to open an unexpected link.');
+    return shell.openExternal(url);
+  });
+  if (store.data.settings.autoUpdate !== false && (app.isPackaged || process.env.GW_UPDATE_API)) setTimeout(() => updater.check(), 4000);
+
   // ---- diagnostics log (top-right "Log" button)
   handle('log:status', () => ({ errors: log.errorCount }));
   handle('log:recent', () => log.recent.slice(-40));
@@ -186,6 +210,16 @@ app.whenReady().then(() => {
     return filePath;
   });
   handle('log:openFolder', () => shell.openPath(log.dir));
+  handle('log:copy', () => { clipboard.writeText(log.exportText()); log.info('log', 'report copied to clipboard'); return true; });
+  // Opens a pre-filled GitHub issue in the browser. Only version info and the last few (already redacted) errors go in the URL.
+  handle('log:report', () => {
+    const errs = log.recent.filter((r) => r.level === 'error').slice(-5).map((r) => `- ${r.t.slice(11, 19)} [${r.scope}] ${r.msg}`.slice(0, 300));
+    const body = ['**What were you doing when it went wrong?**', '', '', '**Environment**', `- Goblin Wizard ${app.getVersion()}`, `- ${process.platform} ${process.arch}, ${os.release()}`, '',
+      '**Recent errors**', ...(errs.length ? errs : ['(none recorded)']), '', '**Please attach the log file** (Log, then Download log) by dragging it into this box.'].join('\n');
+    const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('Bug: ')}&body=${encodeURIComponent(body)}`;
+    log.info('log', 'opened problem report page');
+    return shell.openExternal(url);
+  });
 
   createWindow();
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
