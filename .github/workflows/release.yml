@@ -57,13 +57,16 @@ jobs:
           Write-Host "Installing $($installer.Name) silently"
           Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
           # the NSIS installer can hand off to a child process, so wait for the files instead of trusting -Wait
+          $roots = @("$env:LOCALAPPDATA\Programs", $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA")
           $exe = $null
           for ($i = 0; $i -lt 45 -and -not $exe; $i++) {
             Start-Sleep -Seconds 2
-            $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Goblin Wizard.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+            foreach ($r in $roots) {
+              if (-not $exe -and (Test-Path $r)) { $exe = Get-ChildItem $r -Recurse -Filter 'Goblin Wizard.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+            }
           }
           Start-Sleep -Seconds 5
-          if (-not $exe) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue; Write-Error "Installed app not found"; exit 1 }
+          if (-not $exe) { Write-Host "Installer process list:"; Get-Process | Where-Object { $_.Name -match 'Goblin|nsis|Setup' } | Format-Table Name,Id; Get-ChildItem "$env:LOCALAPPDATA\Programs","$env:ProgramFiles" -ErrorAction SilentlyContinue | Format-Table Name; Write-Error "Installed app not found"; exit 1 }
           Write-Host "Installed at $($exe.FullName)"
           node test/smoke/packaged.js --exe $exe.FullName --expect-mode auto --shot release/smoke-installed.png
           if ($LASTEXITCODE -ne 0) { exit 1 }
