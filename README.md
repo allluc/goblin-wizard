@@ -20,3 +20,7 @@ Data lives in Electron's userData folder (`collection.json`). The Mana Pool toke
 ## Mana Pool API
 
 `src/main/manapool.js` follows the published OpenAPI spec (https://manapool.com/api/docs/v1/openapi.json): `X-ManaPool-Email` / `X-ManaPool-Access-Token` headers, cursor-paged `GET /seller/orders` (summaries only), then `GET /seller/orders/{id}` per order for line items. Sealed/unique products are counted but not treated as cards. Verified against the spec and a fake server in tests; not yet run against a live account.
+
+## Icon
+
+The pixel-art goblin wizard is defined in `assets/sprites.json` (16x16 grids, 5 variants A–E). `python3 tools/make-icons.py B` regenerates the header logo (`src/renderer/logo.png`) and the app/installer icon (`build/icon.png`, 512x512) for the chosen variant.

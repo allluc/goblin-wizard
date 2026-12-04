@@ -22,6 +22,7 @@ function getCreds() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 900, title: 'Goblin Wizard',
+    icon: path.join(__dirname, '../../build/icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.removeMenu();

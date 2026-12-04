@@ -19,6 +19,7 @@
     "productName": "Goblin Wizard",
     "files": [
       "src/**/*",
+      "build/icon.png",
       "package.json"
     ],
     "directories": {
@@ -29,17 +30,20 @@
         "nsis",
         "portable"
       ],
-      "artifactName": "${productName}-${version}-${target}.${ext}"
+      "artifactName": "${productName}-${version}-${target}.${ext}",
+      "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     },
     "mac": {
-      "target": "dmg"
+      "target": "dmg",
+      "icon": "build/icon.png"
     },
     "linux": {
-      "target": "AppImage"
+      "target": "AppImage",
+      "icon": "build/icon.png"
     }
   },
   "license": "MIT"
