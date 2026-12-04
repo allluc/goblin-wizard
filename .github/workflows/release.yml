@@ -164,15 +164,21 @@ jobs:
 
       - name: Build macOS dmg (x64 + arm64)
         run: |
-          # hdiutil sometimes cannot unmount the disk image on hosted runners ("Resource busy", usually Spotlight): stop indexing, retry
+          # hdiutil sometimes cannot unmount a disk image on hosted runners ("Resource busy"). Both archs use the same volume
+          # name, so build one arch at a time, force-detach leftovers in between and retry.
           sudo mdutil -a -i off || true
-          for attempt in 1 2 3; do
-            hdiutil info | grep -q "Goblin Wizard" && hdiutil detach -force "/Volumes/Goblin Wizard"* 2>/dev/null || true
-            rm -rf release
-            if npx electron-builder --mac dmg --x64 --arm64 --publish never; then ok=1; break; fi
-            echo "dmg build attempt $attempt failed, retrying"; sleep 10
+          detach_all() { for v in /Volumes/Goblin\ Wizard*; do [ -e "$v" ] && hdiutil detach -force "$v" || true; done; }
+          for arch in x64 arm64; do
+            ok=0
+            for attempt in 1 2 3; do
+              detach_all
+              if npx electron-builder --mac dmg --$arch --publish never; then ok=1; break; fi
+              echo "dmg build ($arch) attempt $attempt failed, retrying"; sleep 10
+            done
+            [ "$ok" = 1 ] || exit 1
           done
-          [ "${ok:-0}" = 1 ]
+          detach_all
+          ls -la release
 
       - name: Smoke test the built app (native arch)
         run: |
