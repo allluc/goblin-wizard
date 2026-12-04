@@ -109,7 +109,14 @@ app.whenReady().then(() => {
     return { results, cards: store.data.cards };
   });
 
-  handle('cards:exportManabox', () => saveCsv('manabox-collection.csv', exportManaboxCsv(store.data.cards)));
+  // ids: export only those rows (selection or the current view); label names the file, e.g. the location or set.
+  handle('cards:exportManabox', (_e, ids, label) => {
+    const want = Array.isArray(ids) ? new Set(ids) : null;
+    const rows = want ? store.data.cards.filter((c) => want.has(c.id)) : store.data.cards;
+    const safe = String(label || '').replace(/[^\w .()-]+/g, '_').trim().slice(0, 60);
+    log.info('export', `ManaBox CSV: ${rows.length} row(s)${want ? ' (subset)' : ' (everything)'}`);
+    return saveCsv(`manabox-${safe || 'collection'}.csv`, exportManaboxCsv(rows));
+  });
 
   handle('cards:setQty', (_e, id, qty) => {
     const c = store.data.cards.find((x) => x.id === id);

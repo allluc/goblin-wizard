@@ -117,9 +117,23 @@ function render() {
   $('#grid tbody').innerHTML = html || `<tr><td colspan="${COLS.length + 1}" class="muted" style="text-align:center;padding:28px">No cards match these filters.</td></tr>`;
   const pageRows = rows.slice(page * PAGE, page * PAGE + PAGE);
   const sp = $('#sel-page'); if (sp) { const n = pageRows.filter((c) => invSel.has(c.id)).length; sp.checked = n > 0 && n === pageRows.length; sp.indeterminate = n > 0 && n < pageRows.length; }
-  visibleIds = rows.map((c) => c.id); renderBulk();
+  visibleIds = rows.map((c) => c.id); renderBulk(); renderViewExport(rows);
   $('#pager').innerHTML = pages > 1 ? `<button class="btn" id="prev" ${page === 0 ? 'disabled' : ''}>‹ Prev</button> Page ${page + 1} of ${pages} <button class="btn" id="next" ${page >= pages - 1 ? 'disabled' : ''}>Next ›</button>` : '';
 }
+
+// ---------- export a selection or the current view (location / set / any filter) to ManaBox
+const viewLabel = () => [curLoc, $('#f-set').value, $('#f-rarity').value, $('#f-finish').value, $('#f-cond').value, $('#q').value.trim()].filter(Boolean).join(' ');
+function renderViewExport(rows) {
+  const on = viewLabel() !== '', b = $('#export-view'); b.hidden = !on;
+  if (on) b.textContent = `Export this view (${rows.length} row${rows.length === 1 ? '' : 's'})`;
+  b.title = on ? 'Exports only the cards matching the location, set and filters you have chosen' : '';
+}
+async function exportSubset(ids, label) {
+  const p = await window.api.exportManabox(ids, label);
+  if (p) toast(`Saved ${ids.length} row${ids.length === 1 ? '' : 's'} to ${p}`, 'good');
+}
+$('#export-view').onclick = () => guarded(() => exportSubset(filtered(false).map((c) => c.id), viewLabel()));
+$('#bulk-export').onclick = () => guarded(() => exportSubset([...invSel], 'selected'));
 
 // ---------- bulk select / move / delete
 function renderBulk() {

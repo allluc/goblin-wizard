@@ -31,7 +31,8 @@
     <p class="muted small">Or drag CSV files anywhere onto this window. Each file name becomes a Location.</p>
     <div class="side-actions">
       <button id="refresh-prices" class="btn wide">Refresh prices</button>
-      <button id="export-mb" class="btn wide">Export for ManaBox</button>
+      <button id="export-mb" class="btn wide">Export all for ManaBox</button>
+      <button id="export-view" class="btn wide" hidden></button>
     </div>
     <h4>Locations</h4>
     <ul id="locations" class="loc-list"></ul>
@@ -57,6 +58,7 @@
         <b id="bulk-count"></b>
         <a href="#" id="bulk-all"></a>
         <span class="grow"></span>
+        <button class="btn" id="bulk-export">Export for ManaBox</button>
         <button class="btn" id="bulk-move">Move to location…</button>
         <button class="btn danger" id="bulk-delete">Delete</button>
         <button class="btn" id="bulk-clear">Clear</button>
