@@ -31,6 +31,8 @@ Enter your Mana Pool email and token in the **Settings** tab, press Save, then T
 
 ## Releasing a Windows .exe and Mac .dmg
 
+Two separate workflows run for every release tag: **Release (Windows exe)** and **Release (macOS dmg)**. Each can be started and re-run on its own from the Actions tab (*Run workflow*; type a tag such as `v0.2.0` to attach to that release, or leave it empty for a dry run). The Mac one waits for the Windows one to create the release, then adds the `.dmg` files to it.
+
 **Automatic (recommended).** Bump the version, tag and push:
 
     npm version patch          # or minor / major: updates package.json and creates the v0.1.1 tag
