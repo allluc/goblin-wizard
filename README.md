@@ -40,7 +40,6 @@ One *Release* workflow builds the Windows exe and the Mac dmg **in parallel** (t
 
 The *Release* workflow (`.github/workflows/release.yml`) then, on a Windows runner:
 1. checks the tag matches `package.json`, runs the tests, then builds,
-   and **launches what it built on the Windows runner** (unpacked app, the silent installer + the installed app, the portable exe) to check the window opens, a CSV imports, the log downloads and the version/updater mode are right. Screenshots are kept as the `smoke-screenshots` artifact; a failure stops the release,
 2. produces `GoblinWizard-<ver>-nsis.exe` (installer) and `GoblinWizard-<ver>-portable.exe`,
 3. writes `SHA256SUMS.txt`,
 4. generates release notes from the commits since the previous tag (grouped New / Fixed / Maintenance, with install help and a changelog link),

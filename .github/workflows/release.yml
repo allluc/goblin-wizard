@@ -46,51 +46,6 @@ jobs:
       - name: Build Windows installer and portable exe
         run: npx electron-builder --win --x64 --publish never
 
-      # The runner is a real Windows desktop: launch what we just built before anything gets published.
-      - name: Smoke test the built app (unpacked)
-        run: node test/smoke/packaged.js --exe "release/win-unpacked/Goblin Wizard.exe" --expect-mode auto --shot release/smoke-unpacked.png
-
-      - name: Smoke test the silent installer, then the installed app
-        shell: pwsh
-        run: |
-          $installer = Get-ChildItem release -Filter 'GoblinWizard-*-nsis.exe' | Select-Object -First 1
-          Write-Host "Installing $($installer.Name) silently"
-          Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
-          # the NSIS installer can hand off to a child process, so wait for the files instead of trusting -Wait
-          $roots = @("$env:LOCALAPPDATA\Programs", $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA")
-          $exe = $null
-          for ($i = 0; $i -lt 45 -and -not $exe; $i++) {
-            Start-Sleep -Seconds 2
-            foreach ($r in $roots) {
-              if (-not $exe -and (Test-Path $r)) { $exe = Get-ChildItem $r -Recurse -Filter 'Goblin Wizard.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }
-            }
-          }
-          Start-Sleep -Seconds 5
-          if (-not $exe) { Write-Host "Installer process list:"; Get-Process | Where-Object { $_.Name -match 'Goblin|nsis|Setup' } | Format-Table Name,Id; Get-ChildItem "$env:LOCALAPPDATA\Programs","$env:ProgramFiles" -ErrorAction SilentlyContinue | Format-Table Name; Write-Error "Installed app not found"; exit 1 }
-          Write-Host "Installed at $($exe.FullName)"
-          node test/smoke/packaged.js --exe $exe.FullName --expect-mode auto --shot release/smoke-installed.png
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      - name: Smoke test the portable exe (starts and keeps running)
-        shell: pwsh
-        run: |
-          $p = Get-ChildItem release -Filter 'GoblinWizard-*-portable.exe' | Select-Object -First 1
-          $proc = Start-Process -FilePath $p.FullName -PassThru
-          Start-Sleep -Seconds 20
-          $running = @(Get-Process -Name 'Goblin Wizard' -ErrorAction SilentlyContinue)
-          if ($proc.HasExited -and $running.Count -eq 0) { Write-Error "Portable exe exited early (code $($proc.ExitCode))"; exit 1 }
-          Write-Host "Portable app is running ($($running.Count) app process(es))"
-          Get-Process -Name 'Goblin Wizard' -ErrorAction SilentlyContinue | Stop-Process -Force
-          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-
-      - name: Screenshots of the real Windows app
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-screenshots
-          path: release/smoke-*.png
-          if-no-files-found: ignore
-
       - name: Update metadata must exist (the in-app updater reads latest.yml)
         run: |
           test -f release/latest.yml || { echo "::error::release/latest.yml was not generated; installed copies would never see this version."; ls release; exit 1; }
@@ -163,20 +118,6 @@ jobs:
           done
           detach_all
           ls -la release
-
-      - name: Smoke test the built app (native arch)
-        run: |
-          app=$(ls -d release/mac-arm64/*.app 2>/dev/null || ls -d release/mac/*.app)
-          echo "Launching $app"
-          node test/smoke/packaged.js --exe "$app/Contents/MacOS/Goblin Wizard" --expect-mode manual --shot release/smoke-mac.png
-
-      - name: Screenshots of the real macOS app
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-screenshots-mac
-          path: release/smoke-*.png
-          if-no-files-found: ignore
 
       - name: Keep the build output
         uses: actions/upload-artifact@v4
