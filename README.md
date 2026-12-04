@@ -31,7 +31,7 @@ Enter your Mana Pool email and token in the **Settings** tab, press Save, then T
 
 ## Releasing a Windows .exe and Mac .dmg
 
-Two separate workflows run for every release tag: **Release (Windows exe)** and **Release (macOS dmg)**. Each can be started and re-run on its own from the Actions tab (*Run workflow*; type a tag such as `v0.2.0` to attach to that release, or leave it empty for a dry run). The Mac one waits for the Windows one to create the release, then adds the `.dmg` files to it.
+One *Release* workflow builds the Windows exe and the Mac dmg **in parallel** (two jobs), then a final job publishes a single GitHub Release with everything, only if both builds passed. From the Actions tab, *Run workflow* with a tag such as `v0.2.0` publishes that release; leave it empty for a dry run (artifacts only).
 
 **Automatic (recommended).** Bump the version, tag and push:
 
