@@ -1,6 +1,6 @@
 {
   "name": "goblin-wizard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MTG collection manager with ManaBox CSV import/export and Mana Pool order sync",
   "main": "src/main/main.js",
   "scripts": {
@@ -31,12 +31,12 @@
         "nsis",
         "portable"
       ],
-      "artifactName": "GoblinWizard-${version}-${target}.${ext}",
       "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "GoblinWizard-${version}-nsis.${ext}"
     },
     "mac": {
       "target": "dmg",
@@ -52,7 +52,10 @@
         "owner": "allluc",
         "repo": "goblin-wizard"
       }
-    ]
+    ],
+    "portable": {
+      "artifactName": "GoblinWizard-${version}-portable.${ext}"
+    }
   },
   "license": "MIT",
   "dependencies": {
