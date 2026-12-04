@@ -1,14 +1,33 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { Logger } = require('./logger');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, cardKey } = require('./manabox');
 const { fetchOrders, testConnection } = require('./manapool');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
 
-let store, win, ordersCache = [];
+let store, win, log, ordersCache = [];
+
+// fetch wrapper: records method, path and status only (never headers, so no credentials) and timing.
+const loggedFetch = (url, opts = {}) => {
+  const u = new URL(url), t0 = Date.now(), what = `${opts.method || 'GET'} ${u.host}${u.pathname}${u.search}`;
+  return fetch(url, opts).then((res) => {
+    (res.ok ? log.info : log.warn).call(log, 'http', `${what} -> ${res.status} (${Date.now() - t0} ms)`);
+    return res;
+  }, (err) => { log.error('http', `${what} failed: ${err.message}${err.cause ? ' (' + (err.cause.code || err.cause.message) + ')' : ''}`); throw err; });
+};
+
+// Every IPC call: failures are logged with their stack, then re-thrown so the UI still shows them.
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (e, ...args) => {
+    try { return await fn(e, ...args); }
+    catch (err) { log.error(channel, err); throw err; }
+  });
+}
 
 function getCreds() {
   const s = store.data.settings;
@@ -26,6 +45,9 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.removeMenu();
+  win.webContents.on('render-process-gone', (_e, d) => log.error('window', `renderer process gone: ${d.reason} (exit ${d.exitCode})`));
+  win.webContents.on('did-fail-load', (_e, code, desc) => log.error('window', `failed to load UI: ${desc} (${code})`));
+  win.webContents.on('unresponsive', () => log.warn('window', 'window became unresponsive'));
   win.loadFile(path.join(__dirname, '../renderer/index.html'));
 }
 
@@ -38,15 +60,31 @@ async function saveCsv(defaultName, content) {
 
 const selectedOrders = (ids) => ordersCache.filter((o) => ids.includes(o.id));
 
+process.on('uncaughtException', (err) => { log?.error('process', err); });
+process.on('unhandledRejection', (err) => { log?.error('process', err instanceof Error ? err : new Error(String(err))); });
+
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
+  log = new Logger({
+    dir: path.join(app.getPath('userData'), 'logs'),
+    meta: () => ({
+      App: `Goblin Wizard ${app.getVersion()}`,
+      Electron: `${process.versions.electron} (Chrome ${process.versions.chrome}, Node ${process.versions.node})`,
+      System: `${process.platform} ${process.arch}, ${os.type()} ${os.release()}`,
+      Locale: app.getLocale(),
+      Inventory: `${store.data.cards.length} rows, ${new Set(store.data.cards.map((c) => c.binder)).size} locations`,
+      Orders: `${ordersCache.length} loaded, ${store.data.appliedOrders.length} applied`,
+      'Mana Pool': `${store.data.settings.token ? 'token saved' : 'no token'}${store.data.settings.encrypted ? ' (encrypted)' : ''}`,
+    }),
+  });
+  log.info('app', `started v${app.getVersion()} on ${process.platform} ${process.arch}`);
 
-  ipcMain.handle('cards:list', () => store.data.cards);
+  handle('cards:list', () => store.data.cards);
 
   // Imports only: each CSV's filename is stored as the Location of every card in it.
   // Re-importing a file replaces just that location.
   // `paths` comes from drag-and-drop; without it we show the file picker.
-  ipcMain.handle('cards:importLocations', async (_e, paths) => {
+  handle('cards:importLocations', async (_e, paths) => {
     let filePaths = (paths || []).filter((p) => /\.csv$/i.test(p));
     if (!filePaths.length) {
       const r = await dialog.showOpenDialog(win, { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile', 'multiSelections'] });
@@ -60,22 +98,25 @@ app.whenReady().then(() => {
         const incoming = importManaboxCsv(fs.readFileSync(fp, 'utf8'), { location });
         store.data.cards = store.data.cards.filter((c) => c.binder !== location).concat(incoming);
         results.push({ location, rows: incoming.length, copies: incoming.reduce((n, c) => n + c.qty, 0) });
-      } catch (err) { results.push({ location, error: err.message }); }
+        log.info('import', `location "${location}": ${incoming.length} rows`);
+      } catch (err) { log.error('import', `could not import "${path.basename(fp)}": ${err.message}`); results.push({ location, error: err.message }); }
     }
     store.save();
     return { results, cards: store.data.cards };
   });
 
-  ipcMain.handle('cards:exportManabox', () => saveCsv('manabox-collection.csv', exportManaboxCsv(store.data.cards)));
+  handle('cards:exportManabox', () => saveCsv('manabox-collection.csv', exportManaboxCsv(store.data.cards)));
 
-  ipcMain.handle('cards:setQty', (_e, id, qty) => {
+  handle('cards:setQty', (_e, id, qty) => {
     const c = store.data.cards.find((x) => x.id === id);
     if (c) { c.qty = Math.max(0, Math.floor(Number(qty) || 0)); store.save(); }
     return store.data.cards;
   });
 
-  ipcMain.handle('cards:refreshPrices', async () => {
+  handle('cards:refreshPrices', async () => {
+    log.info('prices', 'refresh started');
     const prices = await fetchPrices(store.data.cards.map((c) => c.scryfallId), {
+      fetchImpl: loggedFetch,
       onProgress: (done, total) => win.webContents.send('prices:progress', { done, total }),
     });
     const now = new Date().toISOString();
@@ -84,11 +125,12 @@ app.whenReady().then(() => {
       if (p) { c.price = p[c.finish] ?? p.normal ?? null; c.priceUpdated = now; }
     }
     store.save();
+    log.info('prices', `refresh done: ${Object.keys(prices).length} cards priced`);
     return store.data.cards;
   });
 
-  ipcMain.handle('settings:get', () => ({ email: store.data.settings.email, hasToken: !!store.data.settings.token, encrypted: safeStorage.isEncryptionAvailable() }));
-  ipcMain.handle('settings:set', (_e, { email, token }) => {
+  handle('settings:get', () => ({ email: store.data.settings.email, hasToken: !!store.data.settings.token, encrypted: safeStorage.isEncryptionAvailable() }));
+  handle('settings:set', (_e, { email, token }) => {
     const s = store.data.settings;
     s.email = (email || '').trim();
     if (token) {
@@ -96,34 +138,54 @@ app.whenReady().then(() => {
       else { s.token = token; s.encrypted = false; }
     }
     store.save();
+    log.info('settings', 'Mana Pool settings saved');
     return true;
   });
 
-  ipcMain.handle('settings:clearToken', () => { store.data.settings.token = ''; store.save(); return true; });
-  ipcMain.handle('settings:test', async () => {
-    return testConnection(getCreds());
+  handle('settings:clearToken', () => { store.data.settings.token = ''; store.save(); log.info('settings', 'token removed'); return true; });
+  handle('settings:test', async () => {
+    await testConnection({ ...getCreds(), fetchImpl: loggedFetch });
+    log.info('settings', 'connection test passed');
+    return true;
   });
 
-  ipcMain.handle('orders:fetch', async (_e, since, needsShipping) => {
-    ordersCache = await fetchOrders({ ...getCreds(), since, needsShipping });
+  handle('orders:fetch', async (_e, since, needsShipping) => {
+    ordersCache = await fetchOrders({ ...getCreds(), since, needsShipping, fetchImpl: loggedFetch });
+    log.info('orders', `fetched ${ordersCache.length} orders`);
     return ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));
   });
 
-  ipcMain.handle('orders:pullList', (_e, ids) => buildPullList(selectedOrders(ids), store.data.cards));
+  handle('orders:pullList', (_e, ids) => buildPullList(selectedOrders(ids), store.data.cards));
 
-  ipcMain.handle('orders:exportPullList', (_e, ids) =>
+  handle('orders:exportPullList', (_e, ids) =>
     saveCsv(`pull-list-${new Date().toISOString().slice(0, 10)}.csv`, pullListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
 
-  ipcMain.handle('orders:exportPackingList', (_e, ids) =>
+  handle('orders:exportPackingList', (_e, ids) =>
     saveCsv(`packing-list-${new Date().toISOString().slice(0, 10)}.csv`, packingListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
 
-  ipcMain.handle('orders:apply', (_e, ids) => {
+  handle('orders:apply', (_e, ids) => {
     const orders = selectedOrders(ids.filter((id) => !store.data.appliedOrders.includes(id)));
     const { unmatched } = applyOrders(orders, store.data.cards);
     store.data.appliedOrders.push(...orders.map((o) => o.id));
     store.save();
+    log.info('orders', `applied ${orders.length} order(s) to inventory, ${unmatched.length} item(s) not matched`);
+    for (const u of unmatched) log.warn('orders', `no stock for ${u.name} (${u.setCode} ${u.number}) x${u.missing} in order ${u.order}`);
     return { applied: orders.length, unmatched, cards: store.data.cards };
   });
+
+  // ---- diagnostics log (top-right "Log" button)
+  handle('log:status', () => ({ errors: log.errorCount }));
+  handle('log:recent', () => log.recent.slice(-40));
+  handle('log:renderer', (_e, level, msg) => { log.write(level === 'error' ? 'error' : 'warn', 'ui', String(msg).slice(0, 2000)); return log.errorCount; });
+  handle('log:save', async () => {
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+    const { filePath, canceled } = await dialog.showSaveDialog(win, { defaultPath: `goblin-wizard-log-${stamp}.txt`, filters: [{ name: 'Text', extensions: ['txt', 'log'] }] });
+    if (canceled || !filePath) return null;
+    fs.writeFileSync(filePath, log.exportText());
+    log.info('log', 'log exported');
+    return filePath;
+  });
+  handle('log:openFolder', () => shell.openPath(log.dir));
 
   createWindow();
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());

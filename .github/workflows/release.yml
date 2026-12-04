@@ -3,20 +3,80 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      note:
+        description: 'Dry run: builds the .exe and release notes as downloadable artifacts, publishes nothing.'
+        required: false
 permissions:
   contents: write
 jobs:
   windows:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }          # full history so release notes can diff against the previous tag
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+
+      - name: Tag must match package.json version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          want="v$(node -p "require('./package.json').version")"
+          if [ "$want" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $want. Run 'npm version' first."; exit 1
+          fi
+
       - run: npm ci
       - run: npm test
-      - run: npx electron-builder --win --x64 --publish never
-      - uses: actions/upload-artifact@v4
-        with: { name: windows, path: 'release/*.exe' }
-      - if: startsWith(github.ref, 'refs/tags/')
+
+      - name: Build Windows installer and portable exe
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Checksums
+        run: |
+          cd release
+          sha256sum GoblinWizard-*.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Release notes
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then TAG="HEAD"; fi   # dry run from a branch
+          export NOTES_VERSION="$(node -p "require('./package.json').version")"
+          node tools/release-notes.js "$TAG" "$GITHUB_REPOSITORY" > release-notes.md
+          cat release-notes.md
+
+      - name: Keep the build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: goblin-wizard-windows
+          path: |
+            release/GoblinWizard-*.exe
+            release/SHA256SUMS.txt
+            release-notes.md
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
-        with: { files: 'release/*.exe' }
+        with:
+          name: Goblin Wizard ${{ github.ref_name }}
+          body_path: release-notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release/GoblinWizard-*.exe
+            release/SHA256SUMS.txt
+
+      - name: Upload build diagnostics (only if something failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics
+          path: |
+            release/builder-debug.yml
+            release/builder-effective-config.yaml
+            npm-debug.log
+            ~/.npm/_logs/*.log
+          if-no-files-found: ignore

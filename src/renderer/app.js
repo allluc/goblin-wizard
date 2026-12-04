@@ -16,16 +16,37 @@ const condPill = (c) => `<span class="pill ${(COND[c] || '').toLowerCase()}" tit
 const finishPill = (f) => (f === 'normal' ? '' : `<span class="pill ${esc(f)}">${esc(f.toUpperCase())}</span>`);
 
 // ---------- feedback
-function toast(msg, type = '') {
+function toast(msg, type = '', action) {
   const t = document.createElement('div'); t.className = 'toast ' + type; t.textContent = msg;
-  $('#toasts').append(t); setTimeout(() => t.remove(), type === 'error' ? 7000 : 3500);
+  if (action) { const b = document.createElement('button'); b.className = 'act'; b.textContent = action.label; b.onclick = () => { action.fn(); t.remove(); }; t.append(b); }
+  $('#toasts').append(t); setTimeout(() => t.remove(), type === 'error' ? 10000 : 3500);
 }
 function modal(title, html) { $('#modal-title').textContent = title; $('#modal-body').innerHTML = html; $('#modal').showModal(); }
 async function guarded(fn) {
   try { return await fn(); } catch (err) {
-    toast(String(err.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+    toast(String(err.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error', { label: 'View log', fn: openLog });
+    refreshLogBadge();
   }
 }
+
+// ---------- diagnostic log (top-right)
+async function refreshLogBadge() {
+  const { errors } = await window.api.logStatus();
+  $('#log-badge').hidden = !errors; $('#log-badge').textContent = errors;
+  $('#log-btn').title = errors ? `${errors} error(s) this session. Click to view or download the log.` : 'View or download the diagnostic log';
+}
+async function openLog() {
+  const rows = await window.api.logRecent();
+  $('#log-list').innerHTML = rows.length ? rows.map((r) => `<li class="${esc(r.level)}"><span class="t">${esc(r.t.slice(11, 19))}</span>${esc(r.level.toUpperCase())} [${esc(r.scope)}] ${esc(r.msg)}</li>`).join('') : '<li>No entries yet.</li>';
+  $('#logmodal').showModal(); $('#log-list').scrollTop = 1e9;
+}
+$('#log-btn').onclick = openLog;
+$('#log-close').onclick = () => $('#logmodal').close();
+$('#log-folder').onclick = () => window.api.openLogFolder();
+$('#log-download').onclick = () => guarded(async () => { const p = await window.api.saveLog(); if (p) { toast('Log saved to ' + p, 'good'); $('#logmodal').close(); } });
+// Anything the UI itself throws is recorded too.
+addEventListener('error', (e) => { window.api.logRenderer('error', `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`).then(refreshLogBadge); });
+addEventListener('unhandledrejection', (e) => { window.api.logRenderer('error', 'Unhandled: ' + (e.reason && e.reason.message || e.reason)).then(refreshLogBadge); });
 const status = (t) => { $('#status').textContent = t; };
 
 // ---------- inventory
@@ -216,4 +237,4 @@ $('#save-settings').onclick = () => guarded(async () => {
 $('#test-settings').onclick = () => guarded(async () => { await window.api.testSettings(); toast('Connected to Mana Pool', 'good'); });
 $('#clear-token').onclick = () => guarded(async () => { await window.api.clearToken(); toast('Token removed'); loadSettings(); });
 
-(async () => { setCards(await window.api.listCards()); loadSettings(); })();
+(async () => { setCards(await window.api.listCards()); loadSettings(); refreshLogBadge(); })();

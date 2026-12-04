@@ -24,3 +24,31 @@ Data lives in Electron's userData folder (`collection.json`). The Mana Pool toke
 ## Icon
 
 The pixel-art goblin wizard is defined in `assets/sprites.json` (16x16 grids, 5 variants A–E). `python3 tools/make-icons.py B` regenerates the header logo (`src/renderer/logo.png`) and the app/installer icon (`build/icon.png`, 512x512) for the chosen variant.
+
+## API keys
+
+Enter your Mana Pool email and token in the **Settings** tab, press Save, then Test connection. Nothing is read from environment variables or files you have to edit. Scryfall prices need no key.
+
+## Releasing a Windows .exe
+
+**Automatic (recommended).** Bump the version, tag and push:
+
+    npm version patch          # or minor / major: updates package.json and creates the v0.1.1 tag
+    git push --follow-tags
+
+The *Release* workflow (`.github/workflows/release.yml`) then, on a Windows runner:
+1. checks the tag matches `package.json`, runs the tests,
+2. builds `GoblinWizard-<ver>-nsis.exe` (installer) and `GoblinWizard-<ver>-portable.exe`,
+3. writes `SHA256SUMS.txt`,
+4. generates release notes from the commits since the previous tag (grouped New / Fixed / Maintenance, with install help and a changelog link),
+5. publishes a GitHub Release with the `.exe` files and notes attached. Tags containing `-` (e.g. `v0.2.0-beta.1`) are marked pre-release.
+
+Run it by hand from the Actions tab for a **dry run**: it builds everything and keeps it as a downloadable artifact without publishing. If a step fails, the `build-diagnostics` artifact holds the builder logs.
+
+Tip: start commit subjects with `feat:`, `fix:` or `chore:` and the notes sort themselves. `npm run notes -- v0.1.0` previews notes locally.
+
+**Locally on Windows:** `npm run dist:win` (output in `release/`).
+
+## Diagnostic log
+
+The **Log** button in the top-right corner opens recent events, and **Download log** saves a full report as a text file. The log records app events, every Mana Pool / Scryfall request (method, path, status, timing; never credentials), imports, and every error with its stack trace. A red badge shows how many errors happened this session. Tokens, emails and your user folder are stripped automatically. Files are kept in the app's data folder under `logs/` (1 MB each, 3 rotated).

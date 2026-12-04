@@ -15,6 +15,7 @@
     <button data-tab="settings">Settings</button>
   </nav>
   <div id="status" class="status" role="status"></div>
+  <button id="log-btn" class="btn logbtn" type="button" title="View or download the diagnostic log">Log <span id="log-badge" class="badge err" hidden></span></button>
 </header>
 
 <!-- ============ INVENTORY ============ -->
@@ -105,6 +106,17 @@
 
 <div id="drop" class="drop" hidden><div>Drop CSV files to import locations</div></div>
 <dialog id="modal"><form method="dialog"><h3 id="modal-title"></h3><div id="modal-body"></div><div class="modal-actions"><button class="btn primary">OK</button></div></form></dialog>
+<dialog id="logmodal" class="wide">
+  <h3>Diagnostic log</h3>
+  <p class="muted small">If something goes wrong, download this and send it over. Tokens, emails and your user folder are removed automatically.</p>
+  <ul id="log-list" class="log-list"></ul>
+  <div class="modal-actions row">
+    <button class="btn" id="log-folder" type="button">Open log folder</button>
+    <span class="spacer"></span>
+    <button class="btn" id="log-close" type="button">Close</button>
+    <button class="btn primary" id="log-download" type="button">Download log</button>
+  </div>
+</dialog>
 <div id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>

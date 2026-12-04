@@ -102,7 +102,8 @@ test('fetchOrders: cursor paging, per-order detail, 429 retry, auth headers', as
   assert.deepStrictEqual(out.map((o) => o.id), ['o1', 'o2']);
   assert.ok(calls[0].includes('needs_shipping=true'));
   await assert.rejects(fetchOrders({ email: '', token: '' }), /required/);
-  await assert.rejects(fetchOrders({ email: 'e', token: 't', fetchImpl: async () => ({ ok: false, status: 401 }) }), /credentials/);
+  await assert.rejects(fetchOrders({ email: 'e', token: 't', fetchImpl: async () => ({ ok: false, status: 401 }) }), /rejected your email or token/);
+  await assert.rejects(fetchOrders({ email: 'e', token: 't', fetchImpl: async () => { const e = new TypeError('fetch failed'); e.cause = { code: 'ENOTFOUND' }; throw e; } }), /Couldn't reach Mana Pool \(ENOTFOUND\)/);
 });
 
 test('scryfall: malformed ids are filtered so one bad id cannot 400 the batch', async () => {

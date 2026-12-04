@@ -2,6 +2,11 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('api', {
+  logStatus: call('log:status'),
+  logRecent: call('log:recent'),
+  logRenderer: call('log:renderer'),
+  saveLog: call('log:save'),
+  openLogFolder: call('log:openFolder'),
   pathForFile: (file) => webUtils.getPathForFile(file),
   listCards: call('cards:list'),
   importLocations: call('cards:importLocations'),

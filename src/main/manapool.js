@@ -3,7 +3,7 @@
 // Auth: X-ManaPool-Email + X-ManaPool-Access-Token headers.
 // GET /seller/orders lists orders WITHOUT line items; GET /seller/orders/{id} returns them.
 
-const BASE_URL = 'https://manapool.com/api/v1';
+const BASE_URL = process.env.GW_MANAPOOL_BASE || 'https://manapool.com/api/v1'; // env override is a test hook for the end-to-end suite
 const SAMPLE_ORDER_ID = '00000000-0000-4000-8000-000000000001'; // documented test order, readable by every seller
 
 const CONDITION = { NM: 'near_mint', LP: 'lightly_played', MP: 'moderately_played', HP: 'heavily_played', DMG: 'damaged', UC: 'unconditioned' };
@@ -45,9 +45,14 @@ function makeClient({ email, token, fetchImpl = fetch, sleep = (ms) => new Promi
     const url = new URL(BASE_URL + path);
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
     for (let attempt = 0; ; attempt++) {
-      const res = await fetchImpl(url, { headers: { ...headers, ...extraHeaders } });
+      let res;
+      try { res = await fetchImpl(url, { headers: { ...headers, ...extraHeaders } }); }
+      catch (err) {
+        const why = (err.cause && (err.cause.code || err.cause.message)) || err.message;
+        throw new Error(`Couldn't reach Mana Pool (${why}). Check your internet connection and try again.`, { cause: err });
+      }
       if (res.status === 429 && attempt < 4) { await sleep(1000 * 2 ** attempt); continue; }
-      if (res.status === 401 || res.status === 403) throw new Error(`Mana Pool rejected the credentials (HTTP ${res.status}).`);
+      if (res.status === 401 || res.status === 403) throw new Error(`Mana Pool rejected your email or token (HTTP ${res.status}). Re-enter them in Settings.`);
       if (!res.ok) throw new Error(`Mana Pool API error: HTTP ${res.status} on ${path}`);
       return res.json();
     }
