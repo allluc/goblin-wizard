@@ -115,6 +115,48 @@ test('scryfall: malformed ids are filtered so one bad id cannot 400 the batch', 
   assert.strictEqual(p['4cbc6901-6a4a-4d0a-83ea-7eefa3b35021'].normal, 1.84);
 });
 
+// Fake clock: sleep advances time instead of waiting, so pacing can be checked exactly.
+function fakeClock() {
+  let t = 0; const slept = [];
+  return { now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; }, slept };
+}
+const sfId = (n) => `4cbc6901-6a4a-4d0a-83ea-${String(n).padStart(12, '0')}`;
+const okRes = (ids) => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ data: ids.map((id) => ({ id, prices: { usd: '1.00' } })) }) });
+
+test('scryfall: batches are spaced to stay under the 2 requests/second limit', async () => {
+  const { fetchPrices } = require('../src/main/scryfall');
+  const clock = fakeClock(); const starts = [];
+  const fetchImpl = async (_u, o) => { starts.push(clock.now()); return okRes(JSON.parse(o.body).identifiers.map((x) => x.id)); };
+  const ids = Array.from({ length: 300 }, (_, i) => sfId(i)); // 4 batches
+  const p = await fetchPrices(ids, { fetchImpl, ...clock });
+  assert.strictEqual(starts.length, 4);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 500, `gap ${starts[i] - starts[i - 1]} ms`);
+  assert.strictEqual(Object.keys(p).length, 300);
+});
+
+test('scryfall: 429 waits for Retry-After (or backs off) and retries the same batch', async () => {
+  const { fetchPrices } = require('../src/main/scryfall');
+  const clock = fakeClock(); let calls = 0; const retries = [];
+  const fetchImpl = async (_u, o) => {
+    calls++;
+    if (calls === 1) return { ok: false, status: 429, headers: new Map([['retry-after', '3']]) };
+    if (calls === 2) return { ok: false, status: 429, headers: new Map() };
+    return okRes(JSON.parse(o.body).identifiers.map((x) => x.id));
+  };
+  const p = await fetchPrices([sfId(1)], { fetchImpl, ...clock, onRetry: (r) => retries.push(r) });
+  assert.strictEqual(calls, 3);
+  assert.deepStrictEqual(retries.map((r) => r.delayMs), [3000, 2000]);
+  assert.strictEqual(p[sfId(1)].normal, 1);
+});
+
+test('scryfall: gives up with a clear message after repeated 429s', async () => {
+  const { fetchPrices } = require('../src/main/scryfall');
+  const clock = fakeClock(); let calls = 0;
+  const fetchImpl = async () => { calls++; return { ok: false, status: 429, headers: new Map() }; };
+  await assert.rejects(fetchPrices([sfId(1)], { fetchImpl, ...clock, maxRetries: 3 }), /rate limiting/);
+  assert.strictEqual(calls, 4);
+});
+
 test('bulk move merges into identical cards at the destination, delete removes rows', () => {
   const { moveCards, removeCards } = require('../src/main/inventory');
   const mk = (id, binder, qty) => ({ id, binder, qty, name: 'Sol Ring', setCode: 'cmd', number: '1', scryfallId: 's1', finish: 'normal', condition: 'near_mint', language: 'en', misprint: false, altered: false });

@@ -138,13 +138,19 @@ app.whenReady().then(() => {
   });
 
   handle('cards:refreshPrices', async () => {
-    log.info('prices', 'refresh started');
-    const prices = await fetchPrices(store.data.cards.map((c) => c.scryfallId), {
+    // Scryfall updates prices once a day, so cards priced in the last 12 hours are skipped:
+    // fewer requests, and a second click doesn't hammer the API.
+    const fresh = Date.now() - 12 * 60 * 60 * 1000;
+    const stale = store.data.cards.filter((c) => !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh));
+    log.info('prices', `refresh started: ${stale.length} of ${store.data.cards.length} row(s) need prices`);
+    const prices = await fetchPrices(stale.map((c) => c.scryfallId), {
       fetchImpl: loggedFetch,
+      userAgent: `GoblinWizard/${app.getVersion()}`,
       onProgress: (done, total) => win.webContents.send('prices:progress', { done, total }),
+      onRetry: ({ status, attempt, delayMs }) => log.warn('prices', `Scryfall HTTP ${status}, retry ${attempt} in ${delayMs} ms`),
     });
     const now = new Date().toISOString();
-    for (const c of store.data.cards) {
+    for (const c of stale) {
       const p = prices[c.scryfallId];
       if (p) { c.price = p[c.finish] ?? p.normal ?? null; c.priceUpdated = now; }
     }
