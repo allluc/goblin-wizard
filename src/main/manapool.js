@@ -12,6 +12,13 @@ const LANGUAGE = { CS: 'zhs', CT: 'zht', JA: 'ja', KO: 'ko', PH: 'ph', PT: 'pt' 
 
 const normalizeCondition = (v) => (v ? CONDITION[String(v).toUpperCase()] || String(v).toLowerCase().replace(/\s+/g, '_') : '');
 
+// Best effort: the buyer's name if the order carries one (shipping address or buyer fields).
+function customerName(o) {
+  const a = o.shipping_address || o.shippingAddress || {};
+  const b = o.buyer || o.customer || {};
+  return String(a.name || [a.first_name, a.last_name].filter(Boolean).join(' ') || b.name || b.username || o.buyer_name || '').trim();
+}
+
 function normalizeOrder(o) {
   const items = [];
   let otherItems = 0; // sealed / unique products are not cards in a ManaBox collection
@@ -31,7 +38,8 @@ function normalizeOrder(o) {
     });
   }
   return {
-    id: String(o.id), label: o.label || '', createdAt: o.created_at || '',
+    id: String(o.id), label: o.label || '',
+    customer: customerName(o), createdAt: o.created_at || '',
     status: o.latest_fulfillment_status || 'needs shipping',
     totalCents: o.total_cents ?? null, shippingMethod: o.shipping_method || '',
     items, otherItems,

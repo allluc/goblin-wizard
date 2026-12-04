@@ -53,6 +53,14 @@
         <select id="f-cond"><option value="">Any condition</option></select>
         <label class="switch"><input id="group" type="checkbox"> Group by location</label>
       </div>
+      <div class="bulkbar" id="bulkbar" hidden>
+        <b id="bulk-count"></b>
+        <a href="#" id="bulk-all"></a>
+        <span class="grow"></span>
+        <button class="btn" id="bulk-move">Move to location…</button>
+        <button class="btn danger" id="bulk-delete">Delete</button>
+        <button class="btn" id="bulk-clear">Clear</button>
+      </div>
       <div class="table-wrap"><table id="grid"><thead></thead><tbody></tbody></table></div>
       <div id="pager"></div>
     </div>
@@ -69,6 +77,10 @@
       <label class="small muted">Since <input id="since" type="date"></label>
     </div>
     <div id="orders-empty" class="empty small-empty">Fetch your orders, then tick the ones you want to pick together.</div>
+    <div class="toolbar" id="orders-search-row" hidden>
+      <input id="oq" type="search" placeholder="Search orders: order number, customer name or card…" autocomplete="off">
+      <span id="oq-count" class="muted small"></span>
+    </div>
     <div id="orders-list" class="orders-list"></div>
     <div class="row-between" id="orders-tools" hidden>
       <span class="muted small"><a href="#" id="sel-all">Select all</a> · <a href="#" id="sel-none">None</a></span>
@@ -119,6 +131,13 @@
 </main>
 
 <div id="drop" class="drop" hidden><div>Drop CSV files to import locations</div></div>
+<dialog id="movemodal">
+  <h3>Move cards to a location</h3>
+  <p class="muted small" id="move-sub"></p>
+  <input id="move-to" list="move-locs" placeholder="Pick or type a location" autocomplete="off">
+  <datalist id="move-locs"></datalist>
+  <div class="row-between" style="margin-top:14px"><button class="btn" id="move-cancel">Cancel</button><button class="btn primary" id="move-ok">Move</button></div>
+</dialog>
 <dialog id="modal"><form method="dialog"><h3 id="modal-title"></h3><div id="modal-body"></div><div class="modal-actions"><button class="btn primary">OK</button></div></form></dialog>
 <dialog id="logmodal" class="wide">
   <h3>Diagnostic log</h3>

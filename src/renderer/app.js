@@ -2,8 +2,8 @@
 const $ = (s) => document.querySelector(s);
 const PAGE = 200;
 let cards = [], orders = [], page = 0, curLoc = '';
-const selected = new Set();
-let sort = { key: 'name', dir: 1 };
+const selected = new Set(), invSel = new Set();
+let sort = { key: 'name', dir: 1 }, visibleIds = [];
 
 const COLS = [['name', 'Card'], ['setCode', 'Set'], ['number', '#'], ['finish', 'Finish'], ['condition', 'Cond.'], ['language', 'Lang'],
   ['binder', 'Location'], ['qty', 'Qty', 1], ['price', 'Price', 1], ['total', 'Total', 1]];
@@ -65,6 +65,7 @@ function fillSelect(sel, values) {
 }
 function setCards(list) {
   cards = list.filter((c) => c.qty > 0);
+  for (const id of [...invSel]) if (!cards.some((c) => c.id === id)) invSel.delete(id);
   if (curLoc && !cards.some((c) => c.binder === curLoc)) curLoc = '';
   fillSelect('#f-set', cards.map((c) => c.setCode.toUpperCase()));
   fillSelect('#f-rarity', cards.map((c) => c.rarity));
@@ -91,7 +92,7 @@ function render() {
   $('#empty').hidden = !empty; $('#inv').hidden = empty;
   renderSidebar();
   if (empty) return;
-  $('#grid thead').innerHTML = '<tr>' + COLS.map(([k, l, n]) =>
+  $('#grid thead').innerHTML = '<tr><th class="tick" data-k=""><input type="checkbox" id="sel-page" aria-label="Select all on this page"></th>' + COLS.map(([k, l, n]) =>
     `<th data-k="${k}" class="${n ? 'num ' : ''}${sort.key === k ? 'sorted' + (sort.dir < 0 ? ' desc' : '') : ''}">${l}</th>`).join('') + '</tr>';
   const rows = filtered(false);
   const group = $('#group').checked;
@@ -105,17 +106,57 @@ function render() {
   for (const c of rows.slice(page * PAGE, page * PAGE + PAGE)) {
     if (group && c.binder !== last) {
       last = c.binder; const inB = rows.filter((r) => r.binder === c.binder);
-      html += `<tr class="group"><td colspan="${COLS.length}">${esc(c.binder)} · ${inB.reduce((n, r) => n + r.qty, 0)} cards · ${money(inB.reduce((n, r) => n + (r.price ?? 0) * r.qty, 0))}</td></tr>`;
+      html += `<tr class="group"><td colspan="${COLS.length + 1}">${esc(c.binder)} · ${inB.reduce((n, r) => n + r.qty, 0)} cards · ${money(inB.reduce((n, r) => n + (r.price ?? 0) * r.qty, 0))}</td></tr>`;
     }
-    html += `<tr><td class="name"><span class="dot ${esc(c.rarity)}" title="${esc(c.rarity)}"></span>${esc(c.name)}</td><td>${esc(c.setCode.toUpperCase())}</td>
+    html += `<tr class="${invSel.has(c.id) ? 'picked' : ''}"><td class="tick"><input type="checkbox" class="rowsel" data-id="${esc(c.id)}" ${invSel.has(c.id) ? 'checked' : ''} aria-label="Select card"></td><td class="name"><span class="dot ${esc(c.rarity)}" title="${esc(c.rarity)}"></span>${esc(c.name)}</td><td>${esc(c.setCode.toUpperCase())}</td>
       <td>${esc(c.number)}</td><td>${finishPill(c.finish)}</td><td>${condPill(c.condition)}</td><td>${esc(c.language)}</td>
       <td><span class="loc-chip">${esc(c.binder)}</span></td>
       <td class="num"><input class="qty" type="number" min="0" value="${c.qty}" data-id="${esc(c.id)}" aria-label="Quantity"></td>
       <td class="num">${money(c.price)}</td><td class="num">${money(c.price == null ? null : c.price * c.qty)}</td></tr>`;
   }
-  $('#grid tbody').innerHTML = html || `<tr><td colspan="${COLS.length}" class="muted" style="text-align:center;padding:28px">No cards match these filters.</td></tr>`;
+  $('#grid tbody').innerHTML = html || `<tr><td colspan="${COLS.length + 1}" class="muted" style="text-align:center;padding:28px">No cards match these filters.</td></tr>`;
+  const pageRows = rows.slice(page * PAGE, page * PAGE + PAGE);
+  const sp = $('#sel-page'); if (sp) { const n = pageRows.filter((c) => invSel.has(c.id)).length; sp.checked = n > 0 && n === pageRows.length; sp.indeterminate = n > 0 && n < pageRows.length; }
+  visibleIds = rows.map((c) => c.id); renderBulk();
   $('#pager').innerHTML = pages > 1 ? `<button class="btn" id="prev" ${page === 0 ? 'disabled' : ''}>‹ Prev</button> Page ${page + 1} of ${pages} <button class="btn" id="next" ${page >= pages - 1 ? 'disabled' : ''}>Next ›</button>` : '';
 }
+
+// ---------- bulk select / move / delete
+function renderBulk() {
+  const n = invSel.size, bar = $('#bulkbar'); bar.hidden = n === 0;
+  if (!n) return;
+  $('#bulk-count').textContent = `${n} row${n === 1 ? '' : 's'} selected`;
+  const more = visibleIds.length - visibleIds.filter((id) => invSel.has(id)).length;
+  $('#bulk-all').textContent = more > 0 ? `Select all ${visibleIds.length} matching the current filters` : '';
+}
+$('#grid').addEventListener('change', (e) => {
+  if (e.target.id === 'sel-page') {
+    const ids = [...document.querySelectorAll('.rowsel')].map((x) => x.dataset.id);
+    ids.forEach((id) => (e.target.checked ? invSel.add(id) : invSel.delete(id))); render();
+  } else if (e.target.classList.contains('rowsel')) {
+    e.target.checked ? invSel.add(e.target.dataset.id) : invSel.delete(e.target.dataset.id); render();
+  }
+});
+$('#bulk-all').onclick = (e) => { e.preventDefault(); visibleIds.forEach((id) => invSel.add(id)); render(); };
+$('#bulk-clear').onclick = () => { invSel.clear(); render(); };
+$('#bulk-move').onclick = () => {
+  const locs = [...new Set(cards.map((c) => c.binder))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  $('#move-locs').innerHTML = locs.map((l) => `<option value="${esc(l)}">`).join('');
+  $('#move-sub').textContent = `${invSel.size} row${invSel.size === 1 ? '' : 's'} will move. Matching cards already in the destination are merged.`;
+  $('#move-to').value = ''; $('#movemodal').showModal(); $('#move-to').focus();
+};
+$('#move-cancel').onclick = () => $('#movemodal').close();
+$('#move-ok').onclick = () => {
+  const to = $('#move-to').value.trim(); if (!to) { $('#move-to').focus(); return; }
+  const n = invSel.size; $('#movemodal').close();
+  guarded(async () => { setCards(await window.api.moveCards([...invSel], to)); invSel.clear(); render(); toast(`Moved ${n} row${n === 1 ? '' : 's'} to ${to}. Export for ManaBox to sync.`, 'good'); });
+};
+$('#move-to').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#move-ok').click(); });
+$('#bulk-delete').onclick = () => {
+  const n = invSel.size;
+  if (!confirm(`Delete ${n} row${n === 1 ? '' : 's'} from your inventory? This removes them from Goblin Wizard (your CSV files and ManaBox are not touched).`)) return;
+  guarded(async () => { setCards(await window.api.removeCards([...invSel])); invSel.clear(); render(); toast(`Deleted ${n} row${n === 1 ? '' : 's'}.`, 'good'); });
+};
 
 document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('nav button, .tab').forEach((e) => e.classList.remove('active'));
@@ -123,7 +164,7 @@ document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click
 }));
 $('#locations').addEventListener('click', (e) => { const li = e.target.closest('li'); if (li) { curLoc = li.dataset.loc; page = 0; render(); } });
 $('#grid').addEventListener('click', (e) => {
-  const th = e.target.closest('th'); if (!th) return;
+  const th = e.target.closest('th'); if (!th || !th.dataset.k) return;
   sort = { key: th.dataset.k, dir: sort.key === th.dataset.k ? -sort.dir : 1 }; render();
 });
 $('#grid').addEventListener('change', (e) => guarded(async () => {
@@ -167,16 +208,31 @@ $('#refresh-prices').onclick = () => guarded(async () => {
 // ---------- orders
 const DONE = /shipped|delivered|refunded|replaced/;
 const selectedIds = () => orders.filter((o) => selected.has(o.id)).map((o) => o.id);
+const orderText = (o) => [o.label, o.id, o.customer, ...o.items.map((i) => i.name)].join(' ').toLowerCase();
+function cardHits(o) {
+  const terms = $('#oq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return '';
+  const hit = o.items.filter((i) => terms.some((w) => i.name.toLowerCase().includes(w)));
+  return hit.length ? `<div class="small" style="color:var(--acc)">${hit.slice(0, 4).map((i) => `${i.qty}× ${esc(i.name)}`).join(', ')}${hit.length > 4 ? ` +${hit.length - 4} more` : ''}</div>` : '';
+}
+function visibleOrders() {
+  const terms = $('#oq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.length ? orders.filter((o) => { const t = orderText(o); return terms.every((w) => t.includes(w)); }) : orders;
+}
 function renderOrders() {
-  $('#orders-empty').hidden = orders.length > 0; $('#orders-tools').hidden = orders.length === 0;
-  $('#orders-list').innerHTML = orders.map((o) => `<div class="order ${selected.has(o.id) ? 'sel' : ''} ${o.applied ? 'applied' : ''}" data-id="${esc(o.id)}">
+  $('#orders-empty').hidden = orders.length > 0; $('#orders-tools').hidden = orders.length === 0; $('#orders-search-row').hidden = orders.length === 0;
+  const shown = visibleOrders();
+  $('#oq-count').textContent = shown.length === orders.length ? '' : `${shown.length} of ${orders.length} orders`;
+  $('#orders-list').innerHTML = (shown.length ? shown : []).map((o) => `<div class="order ${selected.has(o.id) ? 'sel' : ''} ${o.applied ? 'applied' : ''}" data-id="${esc(o.id)}">
     <input type="checkbox" ${selected.has(o.id) ? 'checked' : ''} aria-label="Select order">
-    <div class="main"><div class="lab">${esc(o.label || o.id)}</div><div class="muted small">${esc(o.createdAt.slice(0, 10))} · ${o.items.reduce((n, i) => n + i.qty, 0)} cards${o.otherItems ? ` · +${o.otherItems} non-card` : ''}</div></div>
+    <div class="main"><div class="lab">${esc(o.label || o.id)}</div>${cardHits(o)}<div class="muted small">${o.customer ? esc(o.customer) + ' · ' : ''}${esc(o.createdAt.slice(0, 10))} · ${o.items.reduce((n, i) => n + i.qty, 0)} cards${o.otherItems ? ` · +${o.otherItems} non-card` : ''}</div></div>
     ${o.applied ? '<span class="pill good">Removed from inventory</span>' : `<span class="pill ${DONE.test(o.status) ? '' : 'bad'}">${esc(o.status)}</span>`}</div>`).join('');
   const n = orders.filter((o) => !o.applied && !DONE.test(o.status)).length;
   $('#order-badge').hidden = !n; $('#order-badge').textContent = n;
+  if (!shown.length && orders.length) $('#orders-list').innerHTML = '<div class="muted small" style="padding:14px">No orders match that search.</div>';
   refreshPull();
 }
+$('#oq').addEventListener('input', renderOrders);
 async function refreshPull() {
   const ids = selectedIds();
   $('#orders-summary').textContent = `${ids.length} of ${orders.length} selected`;
@@ -204,7 +260,7 @@ $('#orders-list').addEventListener('click', (e) => {
   const row = e.target.closest('.order'); if (!row) return;
   const id = row.dataset.id; selected.has(id) ? selected.delete(id) : selected.add(id); renderOrders();
 });
-$('#sel-all').onclick = (e) => { e.preventDefault(); orders.forEach((o) => selected.add(o.id)); renderOrders(); };
+$('#sel-all').onclick = (e) => { e.preventDefault(); visibleOrders().forEach((o) => selected.add(o.id)); renderOrders(); };
 $('#sel-none').onclick = (e) => { e.preventDefault(); selected.clear(); renderOrders(); };
 $('#fetch-orders').onclick = () => guarded(async () => {
   status('Fetching orders…'); const s = $('#since').value;

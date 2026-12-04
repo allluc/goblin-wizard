@@ -8,7 +8,7 @@ const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, cardKey } = require('./manabox');
 const { fetchOrders, testConnection } = require('./manapool');
-const { buildPullList, pullListCsv, packingListCsv, applyOrders } = require('./inventory');
+const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
 
 let store, win, log, updater, ordersCache = [];
@@ -114,6 +114,19 @@ app.whenReady().then(() => {
   handle('cards:setQty', (_e, id, qty) => {
     const c = store.data.cards.find((x) => x.id === id);
     if (c) { c.qty = Math.max(0, Math.floor(Number(qty) || 0)); store.save(); }
+    return store.data.cards;
+  });
+
+  handle('cards:move', (_e, ids, location) => {
+    const r = moveCards(store.data.cards, ids, location);
+    store.data.cards = r.cards; store.save();
+    log.info('inventory', `moved ${r.moved} card(s) (${ids.length} rows) to "${String(location).trim()}"`);
+    return store.data.cards;
+  });
+  handle('cards:remove', (_e, ids) => {
+    const r = removeCards(store.data.cards, ids);
+    store.data.cards = r.cards; store.save();
+    log.info('inventory', `deleted ${r.removed} row(s)`);
     return store.data.cards;
   });
 

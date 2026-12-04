@@ -114,3 +114,23 @@ test('scryfall: malformed ids are filtered so one bad id cannot 400 the batch', 
   assert.strictEqual(sent[0].length, 1);
   assert.strictEqual(p['4cbc6901-6a4a-4d0a-83ea-7eefa3b35021'].normal, 1.84);
 });
+
+test('bulk move merges into identical cards at the destination, delete removes rows', () => {
+  const { moveCards, removeCards } = require('../src/main/inventory');
+  const mk = (id, binder, qty) => ({ id, binder, qty, name: 'Sol Ring', setCode: 'cmd', number: '1', scryfallId: 's1', finish: 'normal', condition: 'near_mint', language: 'en', misprint: false, altered: false });
+  const cards = [mk('a', 'Box 1', 2), mk('b', 'Box 2', 3), { ...mk('c', 'Box 1', 1), scryfallId: 's2', name: 'Other' }];
+  const r = moveCards(cards, ['a', 'c'], ' Box 2 ');
+  assert.equal(r.moved, 3);
+  assert.equal(r.cards.length, 2);
+  assert.equal(r.cards.find((c) => c.id === 'b').qty, 5);          // merged with the identical Sol Ring already in Box 2
+  assert.equal(r.cards.find((c) => c.id === 'c').binder, 'Box 2');
+  assert.throws(() => moveCards(cards, ['a'], '  '), /location/i);
+  const d = removeCards(r.cards, ['b', 'nope']);
+  assert.equal(d.removed, 1); assert.equal(d.cards.length, 1);
+});
+
+test('orders carry the buyer name when Mana Pool provides one', () => {
+  const { normalizeOrder } = require('../src/main/manapool');
+  assert.equal(normalizeOrder({ id: 'x', shipping_address: { name: 'Ada Lovelace' }, items: [] }).customer, 'Ada Lovelace');
+  assert.equal(normalizeOrder({ id: 'y', items: [] }).customer, '');
+});

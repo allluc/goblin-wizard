@@ -1,4 +1,5 @@
 'use strict';
+const { cardKey } = require('./manabox');
 const { toCsv } = require('./csv');
 
 const CONDITION_ORDER = ['near_mint', 'lightly_played', 'moderately_played', 'heavily_played', 'damaged'];
@@ -93,4 +94,26 @@ function applyOrders(orders, cards) {
   return { unmatched };
 }
 
-module.exports = { buildPullList, pullListCsv, packingListCsv, applyOrders };
+// Bulk edits from the inventory table. Moving merges into an existing identical card at the destination.
+function moveCards(cards, ids, location) {
+  const dest = String(location || '').trim();
+  if (!dest) throw new Error('Choose a location to move the cards to.');
+  const want = new Set(ids);
+  const out = [], byKey = new Map();
+  for (const c of cards) { if (!want.has(c.id)) { out.push(c); byKey.set(cardKey(c), c); } }
+  let moved = 0;
+  for (const c of cards) {
+    if (!want.has(c.id)) continue;
+    moved += c.qty; c.binder = dest;
+    const twin = byKey.get(cardKey(c));
+    if (twin) twin.qty += c.qty; else { out.push(c); byKey.set(cardKey(c), c); }
+  }
+  return { cards: out, moved };
+}
+function removeCards(cards, ids) {
+  const want = new Set(ids);
+  const kept = cards.filter((c) => !want.has(c.id));
+  return { cards: kept, removed: cards.length - kept.length };
+}
+
+module.exports = { moveCards, removeCards, buildPullList, pullListCsv, packingListCsv, applyOrders };

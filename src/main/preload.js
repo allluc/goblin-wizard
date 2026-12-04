@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('api', {
   importLocations: call('cards:importLocations'),
   exportManabox: call('cards:exportManabox'),
   setQty: call('cards:setQty'),
+  moveCards: call('cards:move'),
+  removeCards: call('cards:remove'),
   refreshPrices: call('cards:refreshPrices'),
   onPriceProgress: (cb) => ipcRenderer.on('prices:progress', (_e, p) => cb(p)),
   getSettings: call('settings:get'),

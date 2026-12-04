@@ -139,3 +139,10 @@ dialog.wide { width:min(760px,92vw); max-width:none; }
 .update b { color:var(--acc); }
 pre.notes { white-space:pre-wrap; font:13px/1.5 var(--body, system-ui); margin:0; max-height:50vh; overflow:auto; }
 #settings.active { display:flex; flex-direction:column; gap:0; }
+
+.bulkbar { display:flex; gap:10px; align-items:center; padding:8px 12px; margin:6px 0; background:var(--acc-soft); border:1px solid var(--acc); border-radius:10px; }
+.bulkbar .grow { flex:1; } .bulkbar a { font-size:12px; }
+tr.picked td { background:var(--acc-soft); }
+#movemodal { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:20px; min-width:340px; }
+#movemodal input { width:100%; }
+#movemodal::backdrop { background:rgba(0,0,0,.55); }
