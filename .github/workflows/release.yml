@@ -7,7 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       note:
-        description: 'Dry run: builds the .exe and release notes as downloadable artifacts, publishes nothing.'
+        description: 'Leave tag empty for a dry run: builds the .exe and release notes as downloadable artifacts, publishes nothing.'
+        required: false
+      tag:
+        description: 'Optional, e.g. v0.1.1. Builds that tag and attaches the files to its existing GitHub release (use if the release did not build by itself).'
         required: false
 permissions:
   contents: write
@@ -22,16 +25,19 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }          # full history so release notes can diff against the previous tag
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}          # full history so release notes can diff against the previous tag
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
 
       - name: Tag must match package.json version
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
         run: |
           want="v$(node -p "require('./package.json').version")"
-          if [ "$want" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $want. Run 'npm version' first."; exit 1
+          have="${{ inputs.tag || github.ref_name }}"
+          if [ "$want" != "$have" ]; then
+            echo "::error::Tag $have does not match package.json version $want. Run 'npm version' first."; exit 1
           fi
 
       - run: npm ci
@@ -91,7 +97,8 @@ jobs:
       - name: Release notes
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then TAG="HEAD"; fi   # dry run from a branch
+          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          if [ "${GITHUB_REF_TYPE}" != "tag" ] && [ -z "${{ inputs.tag }}" ]; then TAG="HEAD"; fi   # dry run from a branch
           export NOTES_VERSION="$(node -p "require('./package.json').version")"
           node tools/release-notes.js "$TAG" "$GITHUB_REPOSITORY" > release-notes.md
           cat release-notes.md
@@ -108,12 +115,13 @@ jobs:
             release-notes.md
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          name: Goblin Wizard ${{ github.ref_name }}
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Goblin Wizard ${{ inputs.tag || github.ref_name }}
           body_path: release-notes.md
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
           files: |
             release/GoblinWizard-*.exe
             release/*.blockmap
