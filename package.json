@@ -13,7 +13,8 @@
   },
   "devDependencies": {
     "electron": "^33.0.0",
-    "electron-builder": "^25.0.0"
+    "electron-builder": "^25.0.0",
+    "playwright-core": "^1.63.0"
   },
   "build": {
     "appId": "com.goblinwizard.app",

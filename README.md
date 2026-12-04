@@ -37,8 +37,9 @@ Enter your Mana Pool email and token in the **Settings** tab, press Save, then T
     git push --follow-tags
 
 The *Release* workflow (`.github/workflows/release.yml`) then, on a Windows runner:
-1. checks the tag matches `package.json`, runs the tests,
-2. builds `GoblinWizard-<ver>-nsis.exe` (installer) and `GoblinWizard-<ver>-portable.exe`,
+1. checks the tag matches `package.json`, runs the tests, then builds,
+   and **launches what it built on the Windows runner** (unpacked app, the silent installer + the installed app, the portable exe) to check the window opens, a CSV imports, the log downloads and the version/updater mode are right. Screenshots are kept as the `smoke-screenshots` artifact; a failure stops the release,
+2. produces `GoblinWizard-<ver>-nsis.exe` (installer) and `GoblinWizard-<ver>-portable.exe`,
 3. writes `SHA256SUMS.txt`,
 4. generates release notes from the commits since the previous tag (grouped New / Fixed / Maintenance, with install help and a changelog link),
 5. publishes a GitHub Release with the `.exe` files and notes attached. Tags containing `-` (e.g. `v0.2.0-beta.1`) are marked pre-release.
