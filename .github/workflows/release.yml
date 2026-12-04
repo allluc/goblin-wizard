@@ -163,7 +163,16 @@ jobs:
       - run: npm test
 
       - name: Build macOS dmg (x64 + arm64)
-        run: npx electron-builder --mac dmg --x64 --arm64 --publish never
+        run: |
+          # hdiutil sometimes cannot unmount the disk image on hosted runners ("Resource busy", usually Spotlight): stop indexing, retry
+          sudo mdutil -a -i off || true
+          for attempt in 1 2 3; do
+            hdiutil info | grep -q "Goblin Wizard" && hdiutil detach -force "/Volumes/Goblin Wizard"* 2>/dev/null || true
+            rm -rf release
+            if npx electron-builder --mac dmg --x64 --arm64 --publish never; then ok=1; break; fi
+            echo "dmg build attempt $attempt failed, retrying"; sleep 10
+          done
+          [ "${ok:-0}" = 1 ]
 
       - name: Smoke test the built app (native arch)
         run: |
