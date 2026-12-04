@@ -2,6 +2,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]     # publishing a release in the GitHub UI also builds, even if the tag event never fires
   workflow_dispatch:
     inputs:
       note:
@@ -9,6 +11,9 @@ on:
         required: false
 permissions:
   contents: write
+concurrency:
+  group: release-${{ github.ref }}   # the tag push and the release event arrive together: only one build per tag
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest

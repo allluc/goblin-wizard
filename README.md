@@ -43,7 +43,9 @@ The *Release* workflow (`.github/workflows/release.yml`) then, on a Windows runn
 4. generates release notes from the commits since the previous tag (grouped New / Fixed / Maintenance, with install help and a changelog link),
 5. publishes a GitHub Release with the `.exe` files and notes attached. Tags containing `-` (e.g. `v0.2.0-beta.1`) are marked pre-release.
 
-Run it by hand from the Actions tab for a **dry run**: it builds everything and keeps it as a downloadable artifact without publishing. If a step fails, the `build-diagnostics` artifact holds the builder logs.
+The same build also starts when you **publish a release in the GitHub UI** (a new tag created there works too). Only one build runs per tag.
+
+Run it by hand from the Actions tab: from a branch it is a **dry run**; choose a `v*` tag in "Use workflow from" to build and attach files to that tag's release: it builds everything and keeps it as a downloadable artifact without publishing. If a step fails, the `build-diagnostics` artifact holds the builder logs.
 
 Tip: start commit subjects with `feat:`, `fix:` or `chore:` and the notes sort themselves. `npm run notes -- v0.1.0` previews notes locally.
 
