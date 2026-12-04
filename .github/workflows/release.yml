@@ -139,3 +139,47 @@ jobs:
             npm-debug.log
             ~/.npm/_logs/*.log
           if-no-files-found: ignore
+
+  # macOS .dmg (Intel + Apple Silicon). Unsigned, so macOS Gatekeeper asks the user to approve it once (see README).
+  # Runs after the Windows job so the release (and its notes) exist before the dmg files are attached to it.
+  macos:
+    needs: windows
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+      - name: Build macOS dmg (x64 + arm64)
+        run: npx electron-builder --mac dmg --x64 --arm64 --publish never
+
+      - name: Smoke test the built app (native arch)
+        run: |
+          app=$(ls -d release/mac-arm64/*.app 2>/dev/null || ls -d release/mac/*.app)
+          echo "Launching $app"
+          node test/smoke/packaged.js --exe "$app/Contents/MacOS/Goblin Wizard" --expect-mode manual --shot release/smoke-mac.png
+
+      - name: Screenshots of the real macOS app
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots-mac
+          path: release/smoke-*.png
+          if-no-files-found: ignore
+
+      - name: Keep the build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: goblin-wizard-macos
+          path: release/GoblinWizard-*.dmg
+
+      - name: Attach the dmg files to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: release/GoblinWizard-*.dmg

@@ -29,7 +29,7 @@ The pixel-art goblin wizard is defined in `assets/sprites.json` (16x16 grids, 5 
 
 Enter your Mana Pool email and token in the **Settings** tab, press Save, then Test connection. Nothing is read from environment variables or files you have to edit. Scryfall prices need no key.
 
-## Releasing a Windows .exe
+## Releasing a Windows .exe and Mac .dmg
 
 **Automatic (recommended).** Bump the version, tag and push:
 
@@ -59,6 +59,8 @@ The **Log** button in the top-right corner opens recent events, and **Download l
 ## Sharing the app (installing, updating, reporting problems)
 
 **Install.** Download from the repository's *Releases* page: the installer (`GoblinWizard-<ver>-nsis.exe`) updates itself; the portable `.exe` runs without installing but cannot update itself (it will tell you when a new version exists and link to the download). Windows shows a SmartScreen warning because the app is not code-signed: choose **More info**, then **Run anyway**.
+
+**Mac.** Download `GoblinWizard-<ver>-mac-arm64.dmg` (Apple Silicon: M1 and newer) or `-mac-x64.dmg` (Intel), open it and drag Goblin Wizard to Applications. The app is not notarized by Apple, so the first launch is blocked: right-click the app, choose **Open**, then **Open** again (or System Settings, Privacy & Security, **Open Anyway**). Mac copies do not install updates themselves: the app shows the update banner and **Open download page** takes you to the new dmg.
 
 **Updates.** Installed copies check GitHub for a newer release when the app starts (turn off in Settings, Updates) and show a banner: **What's new**, **Download and install**, **Later**. After downloading, **Restart and install** finishes it. Nothing is downloaded without a click. The check only asks GitHub for the latest release; it sends no account, inventory or usage data. Releases need `latest.yml` and the `.blockmap` file attached, which the release workflow does. The first release you hand out must already contain the updater, so tag a release before giving the app to anyone.
 

@@ -40,8 +40,18 @@
       "artifactName": "GoblinWizard-${version}-nsis.${ext}"
     },
     "mac": {
-      "target": "dmg",
-      "icon": "build/icon.png"
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.utilities",
+      "artifactName": "GoblinWizard-${version}-mac-${arch}.${ext}"
     },
     "linux": {
       "target": "AppImage",
@@ -56,6 +66,9 @@
     ],
     "portable": {
       "artifactName": "GoblinWizard-${version}-portable.${ext}"
+    },
+    "dmg": {
+      "title": "Goblin Wizard ${version}"
     }
   },
   "license": "MIT",
