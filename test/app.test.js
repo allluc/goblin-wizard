@@ -120,6 +120,21 @@ test('scryfall: malformed ids are filtered so one bad id cannot 400 the batch', 
   assert.strictEqual(p['4cbc6901-6a4a-4d0a-83ea-7eefa3b35021'].normal, 1.84);
 });
 
+test('scryfall: card picture URLs for the hover preview (single-faced, double-faced, foreign hosts dropped)', async () => {
+  const { fetchPrices, imagesOf } = require('../src/main/scryfall');
+  const img = (n) => `https://cards.scryfall.io/normal/front/4/c/${n}.jpg?1700000000`;
+  assert.deepStrictEqual(imagesOf({ image_uris: { normal: img('a') } }), [img('a')]);
+  assert.deepStrictEqual(imagesOf({ card_faces: [{ image_uris: { normal: img('front') } }, { image_uris: { normal: img('back') } }] }), [img('front'), img('back')]);
+  // Split/adventure cards have faces but one image at the top level: that one is used.
+  assert.deepStrictEqual(imagesOf({ image_uris: { normal: img('split') }, card_faces: [{}, {}] }), [img('split')]);
+  assert.deepStrictEqual(imagesOf({ image_uris: { normal: 'https://evil.example/x.jpg' } }), []);
+  assert.deepStrictEqual(imagesOf({}), []);
+  const id = '4cbc6901-6a4a-4d0a-83ea-7eefa3b35021';
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ data: [{ id, prices: { usd: '1.00' }, image_uris: { normal: img('a') } }] }) });
+  const p = await fetchPrices([id], { fetchImpl });
+  assert.deepStrictEqual(p[id].images, [img('a')]);
+});
+
 // Fake clock: sleep advances time instead of waiting, so pacing can be checked exactly.
 function fakeClock() {
   let t = 0; const slept = [];

@@ -7,7 +7,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const BATCH = 75;
 
 async function fetchPrices(scryfallIds, opts = {}) {
-  return fetchCollection(scryfallIds, opts, (c) => ({ normal: num(c.prices?.usd), foil: num(c.prices?.usd_foil), etched: num(c.prices?.usd_etched), treatment: treatmentOf(c) }));
+  return fetchCollection(scryfallIds, opts, (c) => ({ normal: num(c.prices?.usd), foil: num(c.prices?.usd_foil), etched: num(c.prices?.usd_etched), treatment: treatmentOf(c), images: imagesOf(c) }));
+}
+
+// Card picture URLs for the hover preview: [front] or, for double-faced cards, [front, back].
+// Only Scryfall's image CDN is kept (it is the one host the renderer's CSP allows), so a surprise value can't point elsewhere.
+const IMG_HOST = 'https://cards.scryfall.io/';
+function imagesOf(c) {
+  const ok = (u) => (typeof u === 'string' && u.startsWith(IMG_HOST) ? u : null);
+  if (c.image_uris) return [ok(c.image_uris.normal)].filter(Boolean);
+  return (c.card_faces || []).map((f) => ok(f.image_uris && f.image_uris.normal)).filter(Boolean);
 }
 
 // Special frames and art, from Scryfall's frame_effects, border_color and full_art: [] for a regular card.
@@ -99,4 +108,4 @@ function retryAfterMs(res) {
 }
 
 const num = (v) => (v == null ? null : Number(v));
-module.exports = { fetchPrices, fetchCardInfo, treatmentOf, TREATMENTS };
+module.exports = { fetchPrices, fetchCardInfo, treatmentOf, imagesOf, TREATMENTS };

@@ -54,6 +54,51 @@ addEventListener('error', (e) => { window.api.logRenderer('error', `${e.message}
 addEventListener('unhandledrejection', (e) => { window.api.logRenderer('error', 'Unhandled: ' + (e.reason && e.reason.message || e.reason)).then(refreshLogBadge); });
 const status = (t) => { $('#status').textContent = t; };
 
+// ---------- card picture while hovering a card name in the inventory. Shift shows the back of a double-faced card.
+// Pictures come from Scryfall's image CDN (URLs saved by the price refresh); Chromium's HTTP cache keeps viewed ones offline.
+const peek = $('#card-peek'), peekImg = peek.querySelector('img'), peekMsg = peek.querySelector('.peek-msg');
+let peekTimer = 0, peekCard = null, peekFace = 0, peekX = 0, peekY = 0;
+function placePeek() {
+  const w = peek.offsetWidth, h = peek.offsetHeight, gap = 18;
+  peek.style.left = Math.max(8, peekX + gap + w > innerWidth - 8 ? peekX - gap - w : peekX + gap) + 'px';
+  peek.style.top = Math.max(8, Math.min(peekY - h / 3, innerHeight - h - 8)) + 'px';
+}
+function showPeek() {
+  const c = peekCard; if (!c) return;
+  const imgs = Array.isArray(c.images) ? c.images : [], url = imgs[Math.min(peekFace, imgs.length - 1)];
+  peek.classList.toggle('noimg', !url);
+  if (url) { if (peekImg.getAttribute('src') !== url) { peek.classList.add('loading'); peekImg.src = url; } }
+  else peekImg.removeAttribute('src');
+  peekMsg.textContent = url ? '' : !c.scryfallId ? 'This card has no Scryfall ID, so there is no picture.'
+    : Array.isArray(c.images) ? 'Scryfall has no picture for this card.' : 'No picture yet. Click Refresh prices to load card pictures.';
+  peek.querySelector('.peek-hint').textContent = imgs.length > 1 ? (peekFace ? 'Back face · let go of Shift for the front' : 'Hold Shift to see the back') : '';
+  peek.hidden = false; placePeek();
+}
+function hidePeek() { clearTimeout(peekTimer); peekCard = null; peek.hidden = true; }
+peekImg.addEventListener('load', () => { peek.classList.remove('loading'); if (!peek.hidden) placePeek(); });
+peekImg.addEventListener('error', () => {
+  peek.classList.remove('loading'); peek.classList.add('noimg');
+  peekMsg.textContent = "Couldn't load the picture. Check your internet connection.";
+  peekImg.removeAttribute('src');
+});
+$('#grid tbody').addEventListener('mouseover', (e) => {
+  const td = e.target.closest('td.name[data-id]');
+  if (!td) { hidePeek(); return; }
+  const c = cards.find((x) => x.id === td.dataset.id);
+  if (!c || c === peekCard) return;
+  hidePeek(); peekCard = c; peekFace = e.shiftKey ? 1 : 0; peekX = e.clientX; peekY = e.clientY;
+  peekTimer = setTimeout(showPeek, 150);
+});
+$('#grid tbody').addEventListener('mousemove', (e) => { peekX = e.clientX; peekY = e.clientY; if (!peek.hidden) placePeek(); });
+$('#grid tbody').addEventListener('mouseleave', hidePeek);
+document.addEventListener('scroll', hidePeek, true);
+for (const type of ['keydown', 'keyup']) {
+  addEventListener(type, (e) => {
+    if (e.key !== 'Shift' || !peekCard || +e.shiftKey === peekFace) return;
+    peekFace = +e.shiftKey; if (!peek.hidden) showPeek();
+  });
+}
+
 // ---------- inventory
 function cmp(a, b) {
   const x = val(a, sort.key), y = val(b, sort.key);
@@ -96,6 +141,7 @@ function renderSidebar() {
 }
 function render() {
   const empty = cards.length === 0;
+  hidePeek();
   $('#empty').hidden = !empty; $('#inv').hidden = empty;
   renderSidebar();
   if (empty) return;
@@ -115,7 +161,7 @@ function render() {
       last = c.binder; const inB = rows.filter((r) => r.binder === c.binder);
       html += `<tr class="group"><td colspan="${COLS.length + 1}">${esc(c.binder)} · ${inB.reduce((n, r) => n + r.qty, 0)} cards · ${money(inB.reduce((n, r) => n + (r.price ?? 0) * r.qty, 0))}</td></tr>`;
     }
-    html += `<tr class="${invSel.has(c.id) ? 'picked' : ''}"><td class="tick"><input type="checkbox" class="rowsel" data-id="${esc(c.id)}" ${invSel.has(c.id) ? 'checked' : ''} aria-label="Select card"></td><td class="name"><span class="dot ${esc(c.rarity)}" title="${esc(c.rarity)}"></span>${esc(c.name)}</td><td>${esc(c.setCode.toUpperCase())}</td>
+    html += `<tr class="${invSel.has(c.id) ? 'picked' : ''}"><td class="tick"><input type="checkbox" class="rowsel" data-id="${esc(c.id)}" ${invSel.has(c.id) ? 'checked' : ''} aria-label="Select card"></td><td class="name" data-id="${esc(c.id)}"><span class="dot ${esc(c.rarity)}" title="${esc(c.rarity)}"></span>${esc(c.name)}</td><td>${esc(c.setCode.toUpperCase())}</td>
       <td>${esc(c.number)}</td><td>${finishPill(c.finish, c.treatment)}</td><td>${condPill(c.condition)}</td><td>${esc(c.language)}</td>
       <td><span class="loc-chip">${esc(c.binder)}</span></td>
       <td class="num"><input class="qty" type="number" min="0" value="${c.qty}" data-id="${esc(c.id)}" aria-label="Quantity"></td>

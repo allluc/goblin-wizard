@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://cards.scryfall.io">
 <title>Goblin Wizard</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -272,6 +272,7 @@
     <button class="btn primary" id="log-download" type="button">Download log</button>
   </div>
 </dialog>
+<div id="card-peek" class="card-peek" aria-hidden="true" hidden><img alt=""><div class="peek-msg"></div><div class="peek-hint"></div></div>
 <div id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>

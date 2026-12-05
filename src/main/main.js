@@ -214,8 +214,10 @@ app.whenReady().then(() => {
     // Scryfall updates prices once a day, so cards priced in the last 12 hours are skipped:
     // fewer requests, and a second click doesn't hammer the API.
     const fresh = Date.now() - 12 * 60 * 60 * 1000;
-    // Cards from before the showcase/borderless indicator have no `treatment` yet, so they are read once more too.
-    const stale = store.data.cards.filter((c) => !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh) || (c.scryfallId && !Array.isArray(c.treatment)));
+    // Cards from before the showcase/borderless indicator or the hover preview have no `treatment` / `images` yet,
+    // so they are read once more too.
+    const stale = store.data.cards.filter((c) => !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh) ||
+      (c.scryfallId && (!Array.isArray(c.treatment) || !Array.isArray(c.images))));
     log.info('prices', `refresh started: ${stale.length} of ${store.data.cards.length} row(s) need prices`);
     const prices = await fetchPrices(stale.map((c) => c.scryfallId), {
       fetchImpl: loggedFetch,
@@ -226,7 +228,7 @@ app.whenReady().then(() => {
     const now = new Date().toISOString();
     for (const c of stale) {
       const p = prices[c.scryfallId];
-      if (p) { c.price = p[c.finish] ?? p.normal ?? null; c.priceUpdated = now; c.treatment = p.treatment; }
+      if (p) { c.price = p[c.finish] ?? p.normal ?? null; c.priceUpdated = now; c.treatment = p.treatment; c.images = p.images; }
     }
     store.save();
     log.info('prices', `refresh done: ${Object.keys(prices).length} cards priced`);
