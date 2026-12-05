@@ -297,7 +297,7 @@ app.whenReady().then(() => {
     const g = lastReconcile.groups;
     log.info('reconcile', `${listings.length} listings, ${unsynced.length} unsynced orders, scope ${locations ? locations.length + ' location(s)' : 'all'}: ` +
       `over ${g.over.length}, missing ${g.missing.length}, under ${g.under.length}, explained ${g.explained.length}, price flags ${g.prices.length}`);
-    return { ...forScreen(lastReconcile), days };
+    return { ...forScreen(lastReconcile, Infinity), days };
   });
   handle('reconcile:export', () => {
     if (!lastReconcile) throw new Error('Run a check first.');

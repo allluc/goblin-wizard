@@ -466,7 +466,33 @@ const REC_GROUPS = [
   ['under', '+', 'chg', 'You have more than Mana Pool lists', 'Stock you haven’t listed, or listed lower on purpose. No risk of overselling.'],
   ['explained', '✓', 'info', 'Explained by orders not applied here yet', 'These match once those orders are applied on the Orders tab.'],
 ];
+// Each group's table sorts on its own; the default puts the biggest difference first.
+const REC_LIMIT = 500;
+let recResult = null;
+const recSort = {};
+const REC_DEFAULT = { over: ['diff', -1], missing: ['diff', -1], under: ['diff', -1], explained: ['diff', -1], prices: ['ratio', -1] };
+const REC_COLS = [['name', 'Card'], ['setCode', 'Set'], ['number', '#'], ['finish', 'Finish'], ['condition', 'Cond.'], ['language', 'Lang']];
+const REC_QTY_COLS = [['have', 'Here', 1], ['unsynced', 'Unsynced', 1], ['listed', 'Mana Pool', 1], ['diff', 'Diff', 1], ['where', 'Where']];
+const REC_PRICE_COLS = [['listed', 'Listed', 1], ['priceCents', 'Your price', 1], ['marketCents', 'Market', 1], ['ratio', 'Flag']];
+const COND_RANK = { near_mint: 1, lightly_played: 2, moderately_played: 3, heavily_played: 4, damaged: 5 };
+// Diff sorts by size, so "biggest first" works for both directions; Flag sorts by how far from market the price is.
+const recVal = (r, k) => k === 'diff' ? Math.abs(r.diff) : k === 'ratio' ? (r.ratio == null ? -1 : Math.abs(Math.log(r.ratio)))
+  : k === 'where' ? recNote(r) : k === 'condition' ? COND_RANK[r.condition] || 9 : r[k] ?? -1;
+function recSorted(k, items) {
+  const [key, dir] = recSort[k] || REC_DEFAULT[k];
+  return [...items].sort((a, b) => {
+    const x = recVal(a, key), y = recVal(b, key);
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
+    return c * dir || a.name.localeCompare(b.name);
+  });
+}
+function recHead(k, cols) {
+  const [key, dir] = recSort[k] || REC_DEFAULT[k];
+  return cols.map(([c, label, num]) => `<th data-sort="${c}" class="${num ? 'num' : ''} ${c === key ? 'sorted' + (dir < 0 ? ' desc' : '') : ''}" ` +
+    `aria-sort="${c === key ? (dir < 0 ? 'descending' : 'ascending') : 'none'}" title="Sort by ${esc(label)}">${label}</th>`).join('');
+}
 function renderReconcile(r) {
+  recResult = r;
   $('#rec-empty').hidden = true; $('#rec-out').hidden = false; $('#rec-export').disabled = false;
   const g = r.groups, problems = g.over.total + g.missing.total;
   $('#rec-title').textContent = problems ? `${problems.toLocaleString()} card${problems === 1 ? '' : 's'} could oversell` : 'Nothing listed beyond what you have';
@@ -475,27 +501,36 @@ function renderReconcile(r) {
   const stat = (v, l) => `<div class="stat"><div class="v">${v.toLocaleString()}</div><div class="l">${l}</div></div>`;
   $('#rec-stats').innerHTML = stat(r.totals.gwCopies, 'cards here (checked)') + stat(r.totals.mpCopies, 'cards listed on Mana Pool') +
     stat(r.totals.matched, 'cards that match') + stat(problems, 'could oversell');
-  const more = (x) => (x.total > x.items.length ? `<p class="muted small">Showing the first ${x.items.length} of ${x.total.toLocaleString()}. Export the CSV for all of them.</p>` : '');
-  const head = '<th>Card</th><th>Set</th><th>#</th><th>Finish</th><th>Cond.</th><th>Lang</th>';
+  const more = (x) => (x.total > REC_LIMIT ? `<p class="muted small">Showing the first ${REC_LIMIT} of ${x.total.toLocaleString()} in this order. Export the CSV for all of them.</p>` : '');
   const cardCells = (x) => `<td class="name">${esc(x.name)}</td><td>${esc(String(x.setCode).toUpperCase())}</td><td>${esc(x.number)}</td><td>${finishPill(x.finish)}</td><td>${condPill(x.condition)}</td><td>${esc(x.language)}</td>`;
   let html = problems ? '' : '<div class="rec-ok">Mana Pool never lists more copies than you have in the checked locations.</div>';
   for (const [k, tag, cls, title, why] of REC_GROUPS) {
     const x = g[k]; if (!x.total) continue;
-    html += `<div class="diff-group"><h4><span class="diff-tag ${cls}">${tag}</span>${title} (${x.total.toLocaleString()})</h4><p class="muted small why">${why}</p>
-      <div class="table-wrap"><table><thead><tr>${head}<th class="num">Here</th><th class="num">Unsynced</th><th class="num">Mana Pool</th><th class="num">Diff</th><th>Where</th></tr></thead><tbody>${
-      x.items.map((r) => `<tr>${cardCells(r)}<td class="qty">${r.have}</td><td class="qty">${r.unsynced ? '−' + r.unsynced : ''}</td><td class="qty">${r.listed}</td>` +
+    html += `<div class="diff-group" data-group="${k}"><h4><span class="diff-tag ${cls}">${tag}</span>${title} (${x.total.toLocaleString()})</h4><p class="muted small why">${why}</p>
+      <div class="table-wrap"><table><thead><tr>${recHead(k, REC_COLS.concat(REC_QTY_COLS))}</tr></thead><tbody>${
+      recSorted(k, x.items).slice(0, REC_LIMIT).map((r) => `<tr>${cardCells(r)}<td class="qty">${r.have}</td><td class="qty">${r.unsynced ? '−' + r.unsynced : ''}</td><td class="qty">${r.listed}</td>` +
         `<td class="qty ${r.diff > 0 ? 'bad' : ''}">${r.diff > 0 ? '+' : r.diff < 0 ? '−' : ''}${Math.abs(r.diff) || ''}</td><td class="note">${esc(recNote(r))}</td></tr>`).join('')
       }</tbody></table></div>${more(x)}</div>`;
   }
   if (g.prices.total) {
-    html += `<div class="diff-group"><h4><span class="diff-tag info">$</span>Prices Mana Pool flags (${g.prices.total.toLocaleString()})</h4><p class="muted small why">Listings Mana Pool marks as far above or below the market price.</p>
-      <div class="table-wrap"><table><thead><tr>${head}<th class="num">Listed</th><th class="num">Your price</th><th class="num">Market</th><th>Flag</th></tr></thead><tbody>${
-      g.prices.items.map((r) => `<tr>${cardCells(r)}<td class="qty">${r.listed}</td><td class="qty">${money(r.priceCents == null ? null : r.priceCents / 100)}</td>` +
+    html += `<div class="diff-group" data-group="prices"><h4><span class="diff-tag info">$</span>Prices Mana Pool flags (${g.prices.total.toLocaleString()})</h4><p class="muted small why">Listings Mana Pool marks as far above or below the market price.</p>
+      <div class="table-wrap"><table><thead><tr>${recHead('prices', REC_COLS.concat(REC_PRICE_COLS))}</tr></thead><tbody>${
+      recSorted('prices', g.prices.items).slice(0, REC_LIMIT).map((r) => `<tr>${cardCells(r)}<td class="qty">${r.listed}</td><td class="qty">${money(r.priceCents == null ? null : r.priceCents / 100)}</td>` +
         `<td class="qty">${money(r.marketCents == null ? null : r.marketCents / 100)}</td><td>${esc(r.anomaly)}${r.ratio ? ` (${Math.round(r.ratio * 100)}% of market)` : ''}</td></tr>`).join('')
       }</tbody></table></div>${more(g.prices)}</div>`;
   }
   $('#rec-groups').innerHTML = html;
 }
+// Click a header to sort that group by it; click again to flip. Numbers start biggest first, text A to Z.
+$('#rec-groups').addEventListener('click', (e) => {
+  const th = e.target.closest('th[data-sort]'), grp = th && th.closest('[data-group]');
+  if (!th || !recResult) return;
+  const k = grp.dataset.group, key = th.dataset.sort, [cur, dir] = recSort[k] || REC_DEFAULT[k];
+  recSort[k] = [key, key === cur ? -dir : th.classList.contains('num') || key === 'ratio' ? -1 : 1];
+  const y = grp.getBoundingClientRect().top;
+  renderReconcile(recResult);
+  const again = $(`#rec-groups [data-group="${k}"]`); if (again) window.scrollBy(0, again.getBoundingClientRect().top - y);
+});
 $('#rec-run').onclick = () => guarded(async () => {
   const all = recLocations(), locations = all.length === recSel.size && all.every(([l]) => recSel.has(l)) ? null : [...recSel];
   $('#rec-run').disabled = true; $('#rec-progress').textContent = 'Starting…';

@@ -94,10 +94,11 @@ function reconcile({ cards, listings, unsyncedOrders = [], locations = null }) {
   };
 }
 
-// What the renderer gets: the same result with each group cut to LIMIT rows plus its full count.
-function forScreen(r) {
+// The result as { total, items } per group, cut to `limit` rows each (the Reconcile tab asks for all of them so it can
+// sort the whole group, then shows LIMIT rows).
+function forScreen(r, limit = LIMIT) {
   const groups = {};
-  for (const [k, list] of Object.entries(r.groups)) groups[k] = { total: list.length, items: list.slice(0, LIMIT) };
+  for (const [k, list] of Object.entries(r.groups)) groups[k] = { total: list.length, items: list.slice(0, limit) };
   return { ...r, groups };
 }
 
