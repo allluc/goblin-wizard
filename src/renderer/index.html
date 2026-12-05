@@ -64,14 +64,14 @@
     <div id="inv">
       <div class="stats" id="stats"></div>
       <div class="toolbar">
-        <input id="q" type="search" placeholder="Search cards…  ( / )" autocomplete="off" title="Partial words, any order, set code or collector number. Small typos are OK.">
+        <input id="q" type="search" placeholder="Search cards…  ( / )" autocomplete="off" title="Start of each word, any order. Add a set code or collector number to narrow it down. Small typos are OK when nothing else matches.">
         <select id="f-set"><option value="">All sets</option></select>
         <select id="f-rarity"><option value="">All rarities</option></select>
         <select id="f-finish"><option value="">Any finish</option></select>
         <select id="f-cond"><option value="">Any condition</option></select>
         <label class="switch"><input id="group" type="checkbox"> Group by location</label>
       </div>
-      <p id="q-note" class="muted small q-note" hidden>No exact match, so close matches (small typos) are shown.</p>
+      <p id="q-note" class="muted small q-note" hidden></p>
       <div class="bulkbar" id="bulkbar" hidden>
         <b id="bulk-count"></b>
         <a href="#" id="bulk-all"></a>

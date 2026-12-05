@@ -126,15 +126,15 @@ function setCards(list) {
   fillSelect('#f-cond', cards.map((c) => c.condition));
   page = 0; render();
 }
-// Search text per card (name, set code, set name, collector number), prepared once per card object.
-const cardPrep = (() => { const cache = new WeakMap(); return (c) => { let p = cache.get(c); if (!p) cache.set(c, p = CardSearch.prepare(c.name, c.setCode, c.setName, c.number)); return p; }; })();
-let searchClose = false; // the table shows typo matches because nothing matched exactly
+// Search form per card (the name; set code and collector number when typed exactly), prepared once per card object.
+const cardPrep = (() => { const cache = new WeakMap(); return (c) => { let p = cache.get(c); if (!p) cache.set(c, p = CardSearch.prepare({ text: [c.name], codes: [c.setCode, c.number] })); return p; }; })();
+let searchTier = 0; // how the shown results matched (CardSearch tiers); fallbacks get a note
 function filtered(ignoreLocation) {
   const f = { setCode: $('#f-set').value.toLowerCase(), rarity: $('#f-rarity').value, finish: $('#f-finish').value, condition: $('#f-cond').value };
   const base = cards.filter((c) => (ignoreLocation || !locSel.size || locSel.has(c.binder)) &&
     Object.entries(f).every(([k, v]) => !v || (k === 'finish' && v.startsWith('t:') ? (c.treatment || []).includes(v.slice(2)) : c[k] === v)));
   const r = CardSearch.search(base, $('#q').value, cardPrep);
-  if (!ignoreLocation) searchClose = r.close;
+  if (!ignoreLocation) searchTier = r.tier;
   return r.rows;
 }
 function renderSidebar() {
@@ -163,7 +163,7 @@ function render() {
   $('#grid thead').innerHTML = '<tr><th class="tick" data-k=""><input type="checkbox" id="sel-page" aria-label="Select all on this page"></th>' + COLS.map(([k, l, n]) =>
     `<th data-k="${k}" class="${n ? 'num ' : ''}${sort.key === k ? 'sorted' + (sort.dir < 0 ? ' desc' : '') : ''}">${l}</th>`).join('') + '</tr>';
   const rows = filtered(false);
-  $('#q-note').hidden = !searchClose;
+  const note = CardSearch.tierNote(searchTier); $('#q-note').hidden = !note; $('#q-note').textContent = note;
   const group = $('#group').checked;
   rows.sort((a, b) => (group ? a.binder.localeCompare(b.binder) : 0) || cmp(a, b));
   const copies = rows.reduce((n, c) => n + c.qty, 0), value = rows.reduce((n, c) => n + (c.price ?? 0) * c.qty, 0);
@@ -415,13 +415,13 @@ async function refreshPull() {
 let pullLines = [];
 function applyPullSearch() {
   const q = $('#pq').value, idx = pullLines.map((l, i) => i);
-  const r = CardSearch.search(idx, q, (i) => { const l = pullLines[i]; return CardSearch.prepare(l.name, l.setCode, l.number, l.location, l.orders); });
+  const r = CardSearch.search(idx, q, (i) => { const l = pullLines[i]; return CardSearch.prepare({ text: [l.name, l.location, l.orders], codes: [l.setCode, l.number] }); });
   const show = new Set(r.rows), groups = new Set();
   for (const tr of $('#pull-grid tbody').querySelectorAll('tr[data-i]')) {
     const on = show.has(+tr.dataset.i); tr.classList.toggle('search-hidden', !on); if (on) groups.add(tr.dataset.g);
   }
   for (const tr of $('#pull-grid tbody').querySelectorAll('tr.group')) tr.classList.toggle('search-hidden', !groups.has(tr.dataset.g));
-  $('#pq-count').textContent = !q.trim() ? '' : !show.size ? 'No lines match.' : `${show.size} of ${pullLines.length} lines${r.close ? ' · close matches (no exact match)' : ''}`;
+  $('#pq-count').textContent = !q.trim() ? '' : !show.size ? 'No lines match.' : `${show.size} of ${pullLines.length} lines${CardSearch.tierNote(r.tier) ? ' · ' + CardSearch.tierNote(r.tier) : ''}`;
 }
 $('#pq').addEventListener('input', applyPullSearch);
 $('#pull-grid').addEventListener('change', (e) => { if (e.target.classList.contains('pick')) e.target.closest('tr').classList.toggle('done', e.target.checked); });
