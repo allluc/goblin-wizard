@@ -1,6 +1,6 @@
 {
   "name": "goblin-wizard",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "MTG collection manager with ManaBox CSV import/export and Mana Pool order sync",
   "main": "src/main/main.js",
   "scripts": {
