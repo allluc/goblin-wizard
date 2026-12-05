@@ -134,6 +134,15 @@ async function exportSubset(ids, label) {
 }
 $('#export-view').onclick = () => guarded(() => exportSubset(filtered(false).map((c) => c.id), viewLabel()));
 $('#bulk-export').onclick = () => guarded(() => exportSubset([...invSel], 'selected'));
+// One CSV per location (ids: only those rows, or everything).
+async function exportLocations(ids) {
+  const r = await window.api.exportByLocation(ids);
+  if (!r) return;
+  const rows = r.files.reduce((n, f) => n + f.rows, 0);
+  toast(`Saved ${r.files.length} location file${r.files.length === 1 ? '' : 's'} (${rows.toLocaleString()} rows) in "${r.dir.split(/[\\/]/).pop()}"`, 'good', { label: 'Show folder', fn: () => window.api.showFolder(r.dir) });
+}
+$('#export-locs').onclick = () => guarded(() => exportLocations());
+$('#bulk-export-locs').onclick = () => guarded(() => exportLocations([...invSel]));
 
 // ---------- bulk select / move / delete
 function renderBulk() {

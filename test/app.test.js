@@ -162,6 +162,19 @@ test('scryfall: gives up with a clear message after repeated 429s', async () => 
   assert.strictEqual(calls, 4);
 });
 
+test('export by location: one ManaBox CSV per location that re-imports to the same cards', () => {
+  const { exportByLocation } = require('../src/main/manabox');
+  const cards = importManaboxCsv(MB);
+  cards.push({ ...cards[0], id: 'x1', binder: 'Shelf: A/B?', qty: 2 }, { ...cards[0], id: 'x2', binder: 'shelf_ a_b_', qty: 1 },
+    { ...cards[0], id: 'x3', binder: 'CON', qty: 1 }, { ...cards[0], id: 'x4', binder: 'Empty', qty: 0 });
+  const files = exportByLocation(cards);
+  assert.deepStrictEqual(files.map((f) => [f.location, f.fileName, f.rows, f.copies]), [
+    ['Bulk Box', 'Bulk Box.csv', 1, 4], ['CON', 'CON_.csv', 1, 1], ['shelf_ a_b_', 'shelf_ a_b_.csv', 1, 1],
+    ['Shelf: A/B?', 'Shelf_ A_B_ (2).csv', 1, 2], ['Trade Binder', 'Trade Binder.csv', 2, 4]]);
+  const back = importManaboxCsv(files.find((f) => f.location === 'Trade Binder').csv, { fallbackLocation: 'ignored' });
+  assert.deepStrictEqual(back.map((c) => [c.binder, c.name, c.qty]).sort(), cards.filter((c) => c.binder === 'Trade Binder').map((c) => [c.binder, c.name, c.qty]).sort());
+});
+
 test('bulk move merges into identical cards at the destination, delete removes rows', () => {
   const { moveCards, removeCards } = require('../src/main/inventory');
   const mk = (id, binder, qty) => ({ id, binder, qty, name: 'Sol Ring', setCode: 'cmd', number: '1', scryfallId: 's1', finish: 'normal', condition: 'near_mint', language: 'en', misprint: false, altered: false });

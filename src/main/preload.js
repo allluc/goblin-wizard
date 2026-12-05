@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('api', {
   listCards: call('cards:list'),
   importLocations: call('cards:importLocations'),
   exportManabox: call('cards:exportManabox'),
+  exportByLocation: call('cards:exportByLocation'),
+  showFolder: call('cards:showFolder'),
   setQty: call('cards:setQty'),
   moveCards: call('cards:move'),
   removeCards: call('cards:remove'),

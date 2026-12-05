@@ -60,4 +60,22 @@ function exportManaboxCsv(cards) {
   })));
 }
 
-module.exports = { importManaboxCsv, exportManaboxCsv, cardKey, HEADERS };
+// One ManaBox CSV per Location: [{ location, fileName, rows, copies, csv }], sorted by location.
+// File names are the location made safe for Windows and macOS (reserved characters and names replaced,
+// trailing dots/spaces trimmed); two locations that end up with the same name (ignoring case) get " (2)", " (3)"…
+function exportByLocation(cards) {
+  const by = new Map();
+  for (const c of cards) if (c.qty > 0) { if (!by.has(c.binder)) by.set(c.binder, []); by.get(c.binder).push(c); }
+  const used = new Set();
+  return [...by.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((location) => {
+    let base = String(location).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim().slice(0, 100) || 'Unsorted';
+    if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(base)) base += '_';
+    let name = base;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} (${n})`;
+    used.add(name.toLowerCase());
+    const rows = by.get(location);
+    return { location, fileName: name + '.csv', rows: rows.length, copies: rows.reduce((n, c) => n + c.qty, 0), csv: exportManaboxCsv(rows) };
+  });
+}
+
+module.exports = { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey, HEADERS };

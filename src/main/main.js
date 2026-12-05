@@ -6,7 +6,7 @@ const path = require('node:path');
 const { Logger } = require('./logger');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
-const { importManaboxCsv, exportManaboxCsv, cardKey } = require('./manabox');
+const { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey } = require('./manabox');
 const { fetchOrders, testConnection } = require('./manapool');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
@@ -168,6 +168,25 @@ app.whenReady().then(() => {
     log.info('export', `ManaBox CSV: ${rows.length} row(s)${want ? ' (subset)' : ' (everything)'}`);
     return saveCsv(`manabox-${safe || 'collection'}.csv`, exportManaboxCsv(rows));
   });
+
+  // One CSV per Location, written into a new dated folder inside the folder the user picks,
+  // so an earlier export is never overwritten. ids: only those rows (the current view or a selection).
+  handle('cards:exportByLocation', async (_e, ids) => {
+    const want = Array.isArray(ids) ? new Set(ids) : null;
+    const files = exportByLocation(want ? store.data.cards.filter((c) => want.has(c.id)) : store.data.cards);
+    if (!files.length) throw new Error('There are no cards to export.');
+    const r = await dialog.showOpenDialog(win, { title: 'Choose where to save the ManaBox files', buttonLabel: 'Save here', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths.length) return null;
+    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}`;
+    let dir = path.join(r.filePaths[0], `ManaBox export ${stamp}`);
+    for (let n = 2; fs.existsSync(dir); n++) dir = path.join(r.filePaths[0], `ManaBox export ${stamp} (${n})`);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of files) fs.writeFileSync(path.join(dir, f.fileName), f.csv);
+    log.info('export', `ManaBox CSVs by location: ${files.length} file(s), ${files.reduce((n, f) => n + f.rows, 0)} row(s)${want ? ' (subset)' : ''}`);
+    return { dir, files: files.map(({ location, fileName, rows, copies }) => ({ location, fileName, rows, copies })) };
+  });
+  handle('cards:showFolder', (_e, dir) => shell.openPath(dir));
 
   handle('cards:setQty', (_e, id, qty) => {
     const c = store.data.cards.find((x) => x.id === id);
