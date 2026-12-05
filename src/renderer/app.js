@@ -429,6 +429,92 @@ document.querySelector('nav button[data-tab="snapshots"]').addEventListener('cli
   if (snapSel && snaps.some((x) => x.id === snapSel)) selectSnapshot(snapSel);
 }));
 
+// ---------- reconcile with Mana Pool (Reconcile tab)
+let recSel = null; // Set of location names to check
+const recLocations = () => {
+  const m = new Map();
+  for (const c of cards) if (c.qty > 0) m.set(c.binder, (m.get(c.binder) || 0) + c.qty);
+  return [...m].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+};
+function renderRecLocs() {
+  const all = recLocations(), q = $('#rec-loc-q').value.trim().toLowerCase();
+  if (!recSel) recSel = new Set(all.map(([l]) => l));
+  $('#rec-locs').innerHTML = all.filter(([l]) => !q || l.toLowerCase().includes(q)).map(([l, n]) =>
+    `<li><label><input type="checkbox" data-loc="${esc(l)}" ${recSel.has(l) ? 'checked' : ''}> ${esc(l)}<span class="n">${n.toLocaleString()}</span></label></li>`).join('') ||
+    `<li class="muted small">${all.length ? 'No location matches.' : 'Import your inventory first.'}</li>`;
+  const picked = all.filter(([l]) => recSel.has(l));
+  $('#rec-loc-note').textContent = `${picked.length} of ${all.length} locations · ${picked.reduce((n, [, c]) => n + c, 0).toLocaleString()} cards checked`;
+  $('#rec-run').disabled = !picked.length;
+}
+$('#rec-locs').addEventListener('change', (e) => { const l = e.target.dataset.loc; if (l == null) return; e.target.checked ? recSel.add(l) : recSel.delete(l); renderRecLocs(); });
+$('#rec-loc-q').addEventListener('input', renderRecLocs);
+$('#rec-loc-all').onclick = () => { recLocations().forEach(([l]) => recSel.add(l)); renderRecLocs(); };
+$('#rec-loc-none').onclick = () => { recSel.clear(); renderRecLocs(); };
+window.api.onReconcileProgress((p) => { $('#rec-progress').textContent = p.step; });
+
+const whereText = (o) => Object.entries(o || {}).map(([l, n]) => `${l} ×${n}`).join(', ');
+function recNote(r) {
+  const bits = [];
+  if (Object.keys(r.locations).length) bits.push('Here: ' + whereText(r.locations));
+  if (Object.keys(r.otherLocations).length) bits.push('In unchecked locations: ' + whereText(r.otherLocations));
+  if (r.orders.length) bits.push('Unsynced orders: ' + r.orders.join(', '));
+  return bits.join(' · ');
+}
+const REC_GROUPS = [
+  ['over', '!', 'rem', 'Mana Pool lists more than you have', 'You could sell copies you can’t ship. Lower the Mana Pool quantity, or find the missing cards and fix the count here.'],
+  ['missing', '!', 'rem', 'Listed on Mana Pool, none in the checked locations', 'Sold out here, or stored in a location you didn’t check (see the last column).'],
+  ['under', '+', 'chg', 'You have more than Mana Pool lists', 'Stock you haven’t listed, or listed lower on purpose. No risk of overselling.'],
+  ['explained', '✓', 'info', 'Explained by orders not applied here yet', 'These match once those orders are applied on the Orders tab.'],
+];
+function renderReconcile(r) {
+  $('#rec-empty').hidden = true; $('#rec-out').hidden = false; $('#rec-export').disabled = false;
+  const g = r.groups, problems = g.over.total + g.missing.total;
+  $('#rec-title').textContent = problems ? `${problems.toLocaleString()} card${problems === 1 ? '' : 's'} could oversell` : 'Nothing listed beyond what you have';
+  $('#rec-sub').textContent = `Checked ${new Date(r.checkedAt).toLocaleString()} · ${r.scope ? r.scope.length + ' location' + (r.scope.length === 1 ? '' : 's') : 'all locations'} · ` +
+    `${r.totals.mpListings.toLocaleString()} Mana Pool listings · orders from the last ${r.days} days not applied here: ${r.totals.unsyncedOrders}`;
+  const stat = (v, l) => `<div class="stat"><div class="v">${v.toLocaleString()}</div><div class="l">${l}</div></div>`;
+  $('#rec-stats').innerHTML = stat(r.totals.gwCopies, 'cards here (checked)') + stat(r.totals.mpCopies, 'cards listed on Mana Pool') +
+    stat(r.totals.matched, 'cards that match') + stat(problems, 'could oversell');
+  const more = (x) => (x.total > x.items.length ? `<p class="muted small">Showing the first ${x.items.length} of ${x.total.toLocaleString()}. Export the CSV for all of them.</p>` : '');
+  const head = '<th>Card</th><th>Set</th><th>#</th><th>Finish</th><th>Cond.</th><th>Lang</th>';
+  const cardCells = (x) => `<td class="name">${esc(x.name)}</td><td>${esc(String(x.setCode).toUpperCase())}</td><td>${esc(x.number)}</td><td>${finishPill(x.finish)}</td><td>${condPill(x.condition)}</td><td>${esc(x.language)}</td>`;
+  let html = problems ? '' : '<div class="rec-ok">Mana Pool never lists more copies than you have in the checked locations.</div>';
+  for (const [k, tag, cls, title, why] of REC_GROUPS) {
+    const x = g[k]; if (!x.total) continue;
+    html += `<div class="diff-group"><h4><span class="diff-tag ${cls}">${tag}</span>${title} (${x.total.toLocaleString()})</h4><p class="muted small why">${why}</p>
+      <div class="table-wrap"><table><thead><tr>${head}<th class="num">Here</th><th class="num">Unsynced</th><th class="num">Mana Pool</th><th class="num">Diff</th><th>Where</th></tr></thead><tbody>${
+      x.items.map((r) => `<tr>${cardCells(r)}<td class="qty">${r.have}</td><td class="qty">${r.unsynced ? '−' + r.unsynced : ''}</td><td class="qty">${r.listed}</td>` +
+        `<td class="qty ${r.diff > 0 ? 'bad' : ''}">${r.diff > 0 ? '+' : r.diff < 0 ? '−' : ''}${Math.abs(r.diff) || ''}</td><td class="note">${esc(recNote(r))}</td></tr>`).join('')
+      }</tbody></table></div>${more(x)}</div>`;
+  }
+  if (g.prices.total) {
+    html += `<div class="diff-group"><h4><span class="diff-tag info">$</span>Prices Mana Pool flags (${g.prices.total.toLocaleString()})</h4><p class="muted small why">Listings Mana Pool marks as far above or below the market price.</p>
+      <div class="table-wrap"><table><thead><tr>${head}<th class="num">Listed</th><th class="num">Your price</th><th class="num">Market</th><th>Flag</th></tr></thead><tbody>${
+      g.prices.items.map((r) => `<tr>${cardCells(r)}<td class="qty">${r.listed}</td><td class="qty">${money(r.priceCents == null ? null : r.priceCents / 100)}</td>` +
+        `<td class="qty">${money(r.marketCents == null ? null : r.marketCents / 100)}</td><td>${esc(r.anomaly)}${r.ratio ? ` (${Math.round(r.ratio * 100)}% of market)` : ''}</td></tr>`).join('')
+      }</tbody></table></div>${more(g.prices)}</div>`;
+  }
+  $('#rec-groups').innerHTML = html;
+}
+$('#rec-run').onclick = () => guarded(async () => {
+  const all = recLocations(), locations = all.length === recSel.size && all.every(([l]) => recSel.has(l)) ? null : [...recSel];
+  $('#rec-run').disabled = true; $('#rec-progress').textContent = 'Starting…';
+  try {
+    const r = await window.api.runReconcile({ locations, days: Number($('#rec-days').value) });
+    renderReconcile(r); $('#rec-progress').textContent = '';
+  } catch (err) { $('#rec-progress').textContent = ''; throw err; } finally { $('#rec-run').disabled = false; }
+});
+$('#rec-export').onclick = () => guarded(async () => { const p = await window.api.exportReconcile(); if (p) toast('Saved ' + p, 'good'); });
+document.querySelector('nav button[data-tab="reconcile"]').addEventListener('click', () => guarded(async () => {
+  if (!recSel) {
+    const s = await window.api.reconcileSettings();
+    $('#rec-days').value = String(s.days);
+    const have = new Set(recLocations().map(([l]) => l));
+    if (s.locations) recSel = new Set(s.locations.filter((l) => have.has(l)));
+  }
+  renderRecLocs();
+}));
+
 // ---------- settings
 async function loadSettings() {
   const s = await window.api.getSettings(); $('#mp-email').value = s.email || '';

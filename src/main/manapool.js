@@ -19,6 +19,18 @@ function customerName(o) {
   return String(a.name || [a.first_name, a.last_name].filter(Boolean).join(' ') || b.name || b.username || o.buyer_name || '').trim();
 }
 
+function normalizeSingle(s) {
+  return {
+    name: s.name,
+    setCode: String(s.set || '').toLowerCase(),
+    number: String(s.number || ''),
+    scryfallId: s.scryfall_id || '',
+    finish: FINISH[s.finish_id] || 'normal',
+    condition: normalizeCondition(s.condition_id),
+    language: LANGUAGE[s.language_id] || String(s.language_id || 'EN').toLowerCase(),
+  };
+}
+
 function normalizeOrder(o) {
   const items = [];
   let otherItems = 0; // sealed / unique products are not cards in a ManaBox collection
@@ -26,13 +38,7 @@ function normalizeOrder(o) {
     const s = it.product && it.product.single;
     if (!s) { otherItems += Number(it.quantity ?? 1); continue; }
     items.push({
-      name: s.name,
-      setCode: String(s.set || '').toLowerCase(),
-      number: String(s.number || ''),
-      scryfallId: s.scryfall_id || '',
-      finish: FINISH[s.finish_id] || 'normal',
-      condition: normalizeCondition(s.condition_id),
-      language: LANGUAGE[s.language_id] || String(s.language_id || 'EN').toLowerCase(),
+      ...normalizeSingle(s),
       qty: Number(it.quantity ?? 1),
       priceCents: it.price_cents ?? null,
     });
@@ -76,7 +82,8 @@ async function mapLimit(list, n, fn) {
   return out;
 }
 
-async function fetchOrders({ email, token, since, needsShipping = false, limit = 100, maxPages = 50, fetchImpl, sleep, withItems = true }) {
+// `only(summary)`, if given, picks which order summaries get their line items fetched (and are returned).
+async function fetchOrders({ email, token, since, needsShipping = false, limit = 100, maxPages = 50, fetchImpl, sleep, withItems = true, only }) {
   const api = makeClient({ email, token, fetchImpl, sleep });
   const summaries = [];
   let cursor;
@@ -86,8 +93,33 @@ async function fetchOrders({ email, token, since, needsShipping = false, limit =
     cursor = body.pagination && body.pagination.next_cursor;
     if (!cursor) break;
   }
-  if (!withItems) return summaries.map(normalizeOrder);
-  return mapLimit(summaries, 4, async (s) => normalizeOrder((await api.get(`/seller/orders/${s.id}`)).order));
+  const picked = only ? summaries.filter(only) : summaries;
+  if (!withItems) return picked.map(normalizeOrder);
+  return mapLimit(picked, 4, async (s) => normalizeOrder((await api.get(`/seller/orders/${s.id}`)).order));
+}
+
+// Every single-card listing (GET /seller/inventory, read only), sold-out listings included, with Mana Pool's
+// market price and its over/underpriced flag. Sealed products are skipped.
+async function fetchInventory({ email, token, fetchImpl, sleep, limit = 1000, maxPages = 200, onPage }) {
+  const api = makeClient({ email, token, fetchImpl, sleep });
+  const out = [];
+  let cursor;
+  for (let page = 0; page < maxPages; page++) {
+    const body = await api.get('/seller/inventory', { type: 'mtg_single', includeMarketPrices: 'true', limit, cursor });
+    for (const it of body.inventory || []) {
+      const s = it.product && it.product.single;
+      if (!s) continue;
+      const a = it.pricing_anomaly;
+      out.push({
+        ...normalizeSingle(s), listingId: String(it.id || ''), qty: Number(it.quantity ?? 0), priceCents: it.price_cents ?? null,
+        marketCents: it.market_price_cents ?? null, anomaly: a ? { type: String(a.anomaly_type || ''), ratio: a.ratio ?? null } : null,
+      });
+    }
+    if (onPage) onPage(out.length, body.pagination && body.pagination.total);
+    cursor = body.pagination && body.pagination.next_cursor;
+    if (!cursor) return out;
+  }
+  throw new Error(`Mana Pool returned more than ${maxPages} pages of inventory; stopped so the check would not run forever.`);
 }
 
 // Cheap credential check: asks for one order summary.
@@ -97,4 +129,4 @@ async function testConnection(creds) {
   return true;
 }
 
-module.exports = { fetchOrders, testConnection, normalizeOrder, normalizeCondition, BASE_URL, SAMPLE_ORDER_ID };
+module.exports = { fetchOrders, fetchInventory, testConnection, normalizeOrder, normalizeSingle, normalizeCondition, BASE_URL, SAMPLE_ORDER_ID };

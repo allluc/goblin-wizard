@@ -7,12 +7,13 @@ const { Logger } = require('./logger');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey } = require('./manabox');
-const { fetchOrders, testConnection } = require('./manapool');
+const { fetchOrders, fetchInventory, testConnection } = require('./manapool');
+const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
 
-let store, win, log, updater, snapshots, ordersCache = [];
+let store, win, log, updater, snapshots, ordersCache = [], lastReconcile = null;
 
 // Saves an automatic snapshot: kind 'import' right after each CSV upload, kind 'restore' just before a restore
 // (if that one cannot be saved, the restore is stopped and the error reaches the UI).
@@ -272,6 +273,35 @@ app.whenReady().then(() => {
     log.info('orders', `applied ${orders.length} order(s) to inventory, ${unmatched.length} item(s) not matched`);
     for (const u of unmatched) log.warn('orders', `no stock for ${u.name} (${u.setCode} ${u.number}) x${u.missing} in order ${u.order}`);
     return { applied: orders.length, unmatched, cards: store.data.cards };
+  });
+
+  // ---- reconcile with Mana Pool (read only on both sides)
+  const reconcileSettings = () => {
+    const r = store.data.settings.reconcile || {};
+    return { locations: Array.isArray(r.locations) ? r.locations : null, days: [7, 30, 90].includes(r.days) ? r.days : 30 };
+  };
+  handle('reconcile:settings', () => reconcileSettings());
+  handle('reconcile:run', async (_e, opts = {}) => {
+    const locations = Array.isArray(opts.locations) && opts.locations.length ? opts.locations.map(String) : null;
+    const days = [7, 30, 90].includes(opts.days) ? opts.days : 30;
+    store.data.settings.reconcile = { locations, days }; store.save();
+    const progress = (p) => { if (win && !win.isDestroyed()) win.webContents.send('reconcile:progress', p); };
+    const creds = { ...getCreds(), fetchImpl: loggedFetch };
+    progress({ step: 'Reading your Mana Pool listings…' });
+    const listings = await fetchInventory({ ...creds, onPage: (n, total) => progress({ step: `Reading your Mana Pool listings… ${n.toLocaleString()}${total ? ' of ' + total.toLocaleString() : ''}` }) });
+    progress({ step: `Looking for orders from the last ${days} days that are not applied here yet…` });
+    const applied = new Set(store.data.appliedOrders);
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    const unsynced = await fetchOrders({ ...creds, since, only: (o) => !applied.has(String(o.id)) && o.latest_fulfillment_status !== 'refunded' });
+    lastReconcile = reconcile({ cards: store.data.cards, listings, unsyncedOrders: unsynced, locations });
+    const g = lastReconcile.groups;
+    log.info('reconcile', `${listings.length} listings, ${unsynced.length} unsynced orders, scope ${locations ? locations.length + ' location(s)' : 'all'}: ` +
+      `over ${g.over.length}, missing ${g.missing.length}, under ${g.under.length}, explained ${g.explained.length}, price flags ${g.prices.length}`);
+    return { ...forScreen(lastReconcile), days };
+  });
+  handle('reconcile:export', () => {
+    if (!lastReconcile) throw new Error('Run a check first.');
+    return saveCsv(`mana-pool-reconcile-${new Date().toISOString().slice(0, 10)}.csv`, mismatchesCsv(lastReconcile));
   });
 
   // ---- updates. Installed Windows/AppImage builds update themselves; portable and dev builds only get a notice + download link.

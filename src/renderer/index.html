@@ -12,6 +12,7 @@
   <nav>
     <button data-tab="collection" class="active">Inventory</button>
     <button data-tab="orders">Orders <span id="order-badge" class="badge" hidden></span></button>
+    <button data-tab="reconcile">Reconcile</button>
     <button data-tab="snapshots">Snapshots</button>
     <button data-tab="settings">Settings</button>
   </nav>
@@ -141,6 +142,38 @@
       <p id="snap-diff-sub" class="muted small"></p>
       <div class="stats" id="snap-totals"></div>
       <div id="snap-changes"></div>
+    </div>
+  </section>
+</main>
+
+<!-- ============ RECONCILE ============ -->
+<main id="reconcile" class="tab">
+  <section class="panel rec-options">
+    <div class="panel-head"><h3>Check against Mana Pool</h3></div>
+    <p class="muted small">Compares your Mana Pool listings with what Goblin Wizard says you have. It only reads: nothing changes on Mana Pool or here.</p>
+    <h4 class="rec-h">Locations with stock you sell</h4>
+    <div class="toolbar rec-loc-tools">
+      <input id="rec-loc-q" type="search" placeholder="Filter locations…" autocomplete="off" aria-label="Filter locations">
+      <button id="rec-loc-all" class="btn" type="button">All</button>
+      <button id="rec-loc-none" class="btn" type="button">None</button>
+    </div>
+    <ul id="rec-locs" class="rec-locs"></ul>
+    <p id="rec-loc-note" class="muted small"></p>
+    <label class="small rec-days">Count orders not yet applied here from the last
+      <select id="rec-days"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+    <div class="toolbar">
+      <button id="rec-run" class="btn primary" type="button">Run check</button>
+      <button id="rec-export" class="btn" type="button" disabled>Export mismatches (CSV)</button>
+    </div>
+    <p id="rec-progress" class="muted small" role="status"></p>
+  </section>
+  <section class="panel rec-results">
+    <div id="rec-empty" class="empty small-empty">Pick the locations that hold the cards you sell on Mana Pool, then run the check.</div>
+    <div id="rec-out" hidden>
+      <div class="panel-head"><h3 id="rec-title"></h3></div>
+      <p id="rec-sub" class="muted small"></p>
+      <div class="stats" id="rec-stats"></div>
+      <div id="rec-groups"></div>
     </div>
   </section>
 </main>
