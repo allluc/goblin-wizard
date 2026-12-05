@@ -110,10 +110,33 @@ function moveCards(cards, ids, location) {
   }
   return { cards: out, moved };
 }
+// Renames one location, or merges several into one (`to` may be one of them or a new name).
+// Every card in the `from` locations moves to `to`; identical cards are combined, as with a move.
+function renameLocations(cards, from, to) {
+  const { src, dest } = locationEdit(from, to);
+  const ids = cards.filter((c) => src.has(c.binder) && c.binder !== dest).map((c) => c.id);
+  if (!ids.length) return { cards, moved: 0, rows: 0 };
+  const r = moveCards(cards, ids, dest);
+  return { cards: r.cards, moved: r.moved, rows: ids.length };
+}
+// True when the edit puts cards from different locations together (several sources, or `to` is another existing
+// location), so rows can be combined and the edit can't be undone by renaming back.
+function mergesLocations(cards, from, to) {
+  const { src, dest } = locationEdit(from, to);
+  return src.size > 1 || (!src.has(dest) && cards.some((c) => c.binder === dest));
+}
+function locationEdit(from, to) {
+  const dest = String(to || '').trim();
+  if (!dest) throw new Error('Type a name for the location.');
+  const src = new Set((from || []).map(String));
+  if (!src.size) throw new Error('Pick at least one location.');
+  return { src, dest };
+}
+
 function removeCards(cards, ids) {
   const want = new Set(ids);
   const kept = cards.filter((c) => !want.has(c.id));
   return { cards: kept, removed: cards.length - kept.length };
 }
 
-module.exports = { moveCards, removeCards, buildPullList, pullListCsv, packingListCsv, applyOrders };
+module.exports = { moveCards, removeCards, renameLocations, mergesLocations, buildPullList, pullListCsv, packingListCsv, applyOrders };

@@ -39,7 +39,12 @@
       <button id="export-view" class="btn wide" hidden></button>
     </div>
     <h4>Locations</h4>
-    <ul id="locations" class="loc-list"></ul>
+    <p id="loc-hint" class="muted small loc-hint" hidden></p>
+    <ul id="locations" class="loc-list" role="listbox" aria-multiselectable="true" aria-label="Locations"></ul>
+    <div id="loc-actions" class="loc-actions" hidden>
+      <button class="btn" id="loc-rename" type="button">Rename…</button>
+      <button class="btn" id="loc-merge" type="button" hidden>Merge…</button>
+    </div>
     <div class="snap-side">
       <h4>Snapshots</h4>
       <p id="snap-side-note" class="muted small">No snapshots yet.</p>
@@ -126,7 +131,7 @@
 <main id="snapshots" class="tab">
   <section class="panel snap-list-panel">
     <div class="panel-head"><h3>Snapshots</h3><span class="spacer"></span><button id="snap-folder" class="btn" type="button" title="Show the snapshot files on disk">Open folder</button></div>
-    <p class="muted small">A copy of your whole inventory is saved after each CSV upload (the last 5 uploads are kept). Save your own any time; those stay until you delete them.</p>
+    <p class="muted small">A copy of your whole inventory is saved after each CSV upload (the last 5 uploads are kept) and before you merge locations. Save your own any time; those stay until you delete them.</p>
     <div class="toolbar">
       <input id="snap-name" type="text" placeholder="Name this snapshot (optional)" maxlength="100" autocomplete="off" aria-label="Snapshot name">
       <button id="snap-save" class="btn primary" type="button">Save snapshot now</button>
@@ -257,6 +262,13 @@
   <input id="move-to" list="move-locs" placeholder="Pick or type a location" autocomplete="off">
   <datalist id="move-locs"></datalist>
   <div class="row-between" style="margin-top:14px"><button class="btn" id="move-cancel">Cancel</button><button class="btn primary" id="move-ok">Move</button></div>
+</dialog>
+<dialog id="locmodal">
+  <h3 id="loc-title">Rename location</h3>
+  <p class="muted small" id="loc-sub"></p>
+  <input id="loc-to" list="loc-names" placeholder="Location name" autocomplete="off" aria-label="Location name">
+  <datalist id="loc-names"></datalist>
+  <div class="row-between" style="margin-top:14px"><button class="btn" id="loc-cancel" type="button">Cancel</button><button class="btn primary" id="loc-ok" type="button">Rename</button></div>
 </dialog>
 <dialog id="modal"><form method="dialog"><h3 id="modal-title"></h3><div id="modal-body"></div><div class="modal-actions"><button class="btn primary">OK</button></div></form></dialog>
 <dialog id="logmodal" class="wide">

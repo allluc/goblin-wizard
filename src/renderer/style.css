@@ -53,6 +53,9 @@ input[type=checkbox] { accent-color:var(--acc); width:16px; height:16px; cursor:
 .loc-list li:hover { background:var(--panel2); }
 .loc-list li.active { background:var(--acc-soft); color:var(--acc); font-weight:600; }
 .loc-list .n { color:var(--mute); font-variant-numeric:tabular-nums; }
+.loc-list li { user-select:none; }
+.loc-hint { margin:-4px 0 6px; }
+.loc-actions { display:flex; gap:8px; margin-top:8px; } .loc-actions .btn { flex:1; }
 .content { padding:16px 20px; min-width:0; min-height:0; overflow:auto; }
 
 /* stats */
@@ -147,9 +150,10 @@ pre.notes { white-space:pre-wrap; font:13px/1.5 var(--body, system-ui); margin:0
 .bulkbar { display:flex; gap:10px; align-items:center; padding:8px 12px; margin:6px 0; background:var(--acc-soft); border:1px solid var(--acc); border-radius:10px; }
 .bulkbar .grow { flex:1; } .bulkbar a { font-size:12px; }
 tr.picked td { background:var(--acc-soft); }
-#movemodal { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:20px; min-width:340px; }
-#movemodal input { width:100%; }
-#movemodal::backdrop { background:rgba(0,0,0,.55); }
+#movemodal, #locmodal { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:20px; min-width:340px; }
+#movemodal input, #locmodal input { width:100%; }
+#locmodal { max-width:420px; }
+#movemodal::backdrop, #locmodal::backdrop { background:rgba(0,0,0,.55); }
 
 /* sales */
 #sales.active { display:block; padding:16px 20px 32px; max-width:1500px; margin:0 auto; }

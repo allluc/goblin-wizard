@@ -1,7 +1,8 @@
 'use strict';
 const $ = (s) => document.querySelector(s);
 const PAGE = 200;
-let cards = [], orders = [], page = 0, curLoc = '';
+let cards = [], orders = [], page = 0, locAnchor = '';
+const locSel = new Set(); // locations picked in the sidebar; empty = all
 const selected = new Set(), invSel = new Set();
 let sort = { key: 'name', dir: 1 }, visibleIds = [];
 
@@ -114,7 +115,7 @@ function fillSelect(sel, values) {
 function setCards(list) {
   cards = list.filter((c) => c.qty > 0);
   for (const id of [...invSel]) if (!cards.some((c) => c.id === id)) invSel.delete(id);
-  if (curLoc && !cards.some((c) => c.binder === curLoc)) curLoc = '';
+  for (const l of [...locSel]) if (!cards.some((c) => c.binder === l)) locSel.delete(l);
   fillSelect('#f-set', cards.map((c) => c.setCode.toUpperCase()));
   fillSelect('#f-rarity', cards.map((c) => c.rarity));
   fillSelect('#f-finish', cards.map((c) => c.finish));
@@ -128,16 +129,25 @@ function setCards(list) {
 function filtered(ignoreLocation) {
   const q = $('#q').value.trim().toLowerCase();
   const f = { setCode: $('#f-set').value.toLowerCase(), rarity: $('#f-rarity').value, finish: $('#f-finish').value, condition: $('#f-cond').value };
-  return cards.filter((c) => (ignoreLocation || !curLoc || c.binder === curLoc) && (!q || c.name.toLowerCase().includes(q)) &&
+  return cards.filter((c) => (ignoreLocation || !locSel.size || locSel.has(c.binder)) && (!q || c.name.toLowerCase().includes(q)) &&
     Object.entries(f).every(([k, v]) => !v || (k === 'finish' && v.startsWith('t:') ? (c.treatment || []).includes(v.slice(2)) : c[k] === v)));
 }
 function renderSidebar() {
   const by = new Map();
   for (const c of filtered(true)) by.set(c.binder, (by.get(c.binder) || 0) + c.qty);
   const all = [...by.values()].reduce((a, b) => a + b, 0);
-  $('#locations').innerHTML = `<li data-loc="" class="${curLoc ? '' : 'active'}"><span>All locations</span><span class="n">${all}</span></li>` +
+  const html = `<li data-loc=""><span>All locations</span><span class="n">${all}</span></li>` +
     [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
-      .map(([l, n]) => `<li data-loc="${esc(l)}" class="${l === curLoc ? 'active' : ''}"><span>${esc(l)}</span><span class="n">${n}</span></li>`).join('');
+      .map(([l, n]) => `<li data-loc="${esc(l)}" title="Double-click to rename"><span>${esc(l)}</span><span class="n">${n}</span></li>`).join('');
+  // Rebuilt only when names or counts change: a click that only changes the selection keeps the same elements,
+  // so its second click still reaches the same <li> and double-click (rename) works.
+  const ul = $('#locations');
+  if (ul.dataset.html !== html) { ul.innerHTML = html; ul.dataset.html = html; }
+  for (const li of ul.children) {
+    const on = li.dataset.loc ? locSel.has(li.dataset.loc) : !locSel.size;
+    li.classList.toggle('active', on); li.setAttribute('aria-selected', on);
+  }
+  renderLocActions();
 }
 function render() {
   const empty = cards.length === 0;
@@ -175,7 +185,7 @@ function render() {
 }
 
 // ---------- export a selection or the current view (location / set / any filter) to ManaBox
-const viewLabel = () => [curLoc, $('#f-set').value, $('#f-rarity').value, $('#f-finish').value, $('#f-cond').value, $('#q').value.trim()].filter(Boolean).join(' ');
+const viewLabel = () => [[...locSel].sort().join(' + '), $('#f-set').value, $('#f-rarity').value, $('#f-finish').value, $('#f-cond').value, $('#q').value.trim()].filter(Boolean).join(' ');
 function renderViewExport(rows) {
   const on = viewLabel() !== '', b = $('#export-view'); b.hidden = !on;
   if (on) b.textContent = `Export this view (${rows.length} row${rows.length === 1 ? '' : 's'})`;
@@ -234,11 +244,71 @@ $('#bulk-delete').onclick = () => {
   guarded(async () => { setCards(await window.api.removeCards([...invSel])); invSel.clear(); render(); toast(`Deleted ${n} row${n === 1 ? '' : 's'}.`, 'good'); });
 };
 
+// ---------- locations: pick several (Ctrl/⌘-click toggles one, Shift-click picks a range), rename, merge
+const MOD = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl';
+$('#loc-hint').textContent = `${MOD}-click or Shift-click to pick several. Double-click one to rename it.`;
+const locNames = () => [...document.querySelectorAll('#locations li[data-loc]')].map((li) => li.dataset.loc).filter(Boolean);
+const copiesIn = (l) => cards.filter((c) => c.binder === l).reduce((n, c) => n + c.qty, 0);
+$('#locations').addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); }); // no text selection on Shift-click
+$('#locations').addEventListener('click', (e) => {
+  const li = e.target.closest('li'); if (!li) return;
+  const l = li.dataset.loc, add = e.metaKey || e.ctrlKey;
+  if (!l) { locSel.clear(); locAnchor = ''; }
+  else if (e.shiftKey && locAnchor) {
+    const names = locNames(), a = names.indexOf(locAnchor), b = names.indexOf(l);
+    if (!add) locSel.clear();
+    if (a < 0) locSel.add(l); else names.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((n) => locSel.add(n));
+  } else if (add) { locSel.has(l) ? locSel.delete(l) : locSel.add(l); locAnchor = l; }
+  else { locSel.clear(); locSel.add(l); locAnchor = l; }
+  page = 0; render();
+});
+$('#locations').addEventListener('dblclick', (e) => { const li = e.target.closest('li[data-loc]'); if (li && li.dataset.loc) openLocEdit([li.dataset.loc]); });
+function renderLocActions() {
+  const n = locSel.size;
+  $('#loc-actions').hidden = n === 0;
+  $('#loc-rename').hidden = n !== 1;
+  $('#loc-merge').hidden = n < 2;
+  $('#loc-merge').textContent = `Merge ${n} locations…`;
+  $('#loc-hint').hidden = locNames().length < 2;
+}
+let locEdit = []; // the locations the open dialog renames or merges
+function openLocEdit(names) {
+  locEdit = names;
+  const merge = names.length > 1, total = names.reduce((n, l) => n + copiesIn(l), 0);
+  $('#loc-title').textContent = merge ? `Merge ${names.length} locations` : 'Rename location';
+  $('#loc-sub').textContent = merge
+    ? `All ${total.toLocaleString()} cards in ${names.join(', ')} go into one location, named below. Identical cards are combined into one row. A snapshot is saved first, so you can undo this from Snapshots.`
+    : `${total.toLocaleString()} card${total === 1 ? '' : 's'}. Typing the name of another location merges the two.`;
+  const options = merge ? names : [...new Set(cards.map((c) => c.binder))].filter((l) => l !== names[0]).sort();
+  $('#loc-names').innerHTML = options.map((l) => `<option value="${esc(l)}">`).join('');
+  $('#loc-to').value = merge ? [...names].sort((a, b) => copiesIn(b) - copiesIn(a))[0] : names[0];
+  $('#loc-ok').textContent = merge ? 'Merge' : 'Rename';
+  $('#locmodal').showModal(); $('#loc-to').select();
+}
+$('#loc-rename').onclick = () => openLocEdit([...locSel]);
+$('#loc-merge').onclick = () => openLocEdit(locNames().filter((l) => locSel.has(l)));
+$('#loc-cancel').onclick = () => $('#locmodal').close();
+$('#loc-to').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#loc-ok').click(); } });
+$('#loc-ok').onclick = () => {
+  const names = locEdit, to = $('#loc-to').value.trim();
+  if (!to) { $('#loc-to').focus(); return; }
+  if (names.length === 1 && to === names[0]) { $('#locmodal').close(); return; }
+  const into = names.length === 1 && cards.some((c) => c.binder === to);
+  if (into && !confirm(`"${to}" already exists. Merge "${names[0]}" into it?\n\nIdentical cards are combined into one row. A snapshot is saved first, so you can undo this from Snapshots.`)) return;
+  $('#locmodal').close();
+  guarded(async () => {
+    const r = await window.api.renameLocations(names, to);
+    locSel.clear(); locSel.add(to); locAnchor = to;
+    if (recSel && names.some((l) => recSel.has(l))) { names.forEach((l) => recSel.delete(l)); recSel.add(to); }
+    setCards(r.cards); loadSnapshots();
+    toast(names.length > 1 || into ? `Merged ${names.join(', ')} into ${to}. Export for ManaBox to sync.` : `Renamed ${names[0]} to ${to}. Export for ManaBox to sync.`, 'good');
+  });
+};
+
 document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('nav button, .tab').forEach((e) => e.classList.remove('active'));
   b.classList.add('active'); $('#' + b.dataset.tab).classList.add('active');
 }));
-$('#locations').addEventListener('click', (e) => { const li = e.target.closest('li'); if (li) { curLoc = li.dataset.loc; page = 0; render(); } });
 $('#grid').addEventListener('click', (e) => {
   const th = e.target.closest('th'); if (!th || !th.dataset.k) return;
   sort = { key: th.dataset.k, dir: sort.key === th.dataset.k ? -sort.dir : 1 }; render();
@@ -406,7 +476,7 @@ function renderSnapSide() {
   $('#snap-side-note').textContent = l ? `Last saved ${ago(l.createdAt)} · ${snaps.length} kept` : 'None yet. One is saved after each upload.';
 }
 function renderSnapList() {
-  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['restore', 'Before the last restore']];
+  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['edit', 'Before location merges (last 5 kept)'], ['restore', 'Before the last restore']];
   const html = groups.map(([kind, title]) => {
     const items = snaps.filter((x) => x.kind === kind);
     return items.length ? `<li class="snap-head"><h5>${title}</h5></li>` + items.map((x) => `<li class="snap-item ${x.id === snapSel ? 'active' : ''}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-pressed="${x.id === snapSel}">

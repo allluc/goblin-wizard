@@ -190,6 +190,32 @@ test('export by location: one ManaBox CSV per location that re-imports to the sa
   assert.deepStrictEqual(back.map((c) => [c.binder, c.name, c.qty]).sort(), cards.filter((c) => c.binder === 'Trade Binder').map((c) => [c.binder, c.name, c.qty]).sort());
 });
 
+test('locations: rename one, merge several (identical cards combined), merge check', () => {
+  const { renameLocations, mergesLocations } = require('../src/main/inventory');
+  const row = (id, binder, extra = {}) => ({ id, binder, name: 'Sol Ring', setCode: 'c21', number: '263', scryfallId: 's1', finish: 'normal', condition: 'near_mint', language: 'en', qty: 1, ...extra });
+  const base = () => [row('a', 'Box 1'), row('b', 'Box 2', { qty: 2 }), row('c', 'Box 2', { finish: 'foil' }), row('d', 'Deck')];
+
+  // Rename: nothing combined, other locations untouched.
+  assert.strictEqual(mergesLocations(base(), ['Box 1'], 'Red binder'), false);
+  let r = renameLocations(base(), ['Box 1'], '  Red binder ');
+  assert.deepStrictEqual(r.cards.map((c) => [c.id, c.binder]), [['b', 'Box 2'], ['c', 'Box 2'], ['d', 'Deck'], ['a', 'Red binder']]);
+  assert.strictEqual(r.rows, 1);
+
+  // Merge Box 1 + Box 2 into Box 2: the identical non-foil Sol Rings become one row of 3, the foil stays separate.
+  assert.strictEqual(mergesLocations(base(), ['Box 1', 'Box 2'], 'Box 2'), true);
+  r = renameLocations(base(), ['Box 1', 'Box 2'], 'Box 2');
+  const box2 = r.cards.filter((c) => c.binder === 'Box 2');
+  assert.deepStrictEqual(box2.map((c) => [c.finish, c.qty]).sort(), [['foil', 1], ['normal', 3]]);
+  assert.strictEqual(r.cards.reduce((n, c) => n + c.qty, 0), 5);
+  assert.strictEqual(r.cards.find((c) => c.id === 'd').binder, 'Deck');
+
+  // Renaming onto another existing location is a merge too; renaming to its own name changes nothing.
+  assert.strictEqual(mergesLocations(base(), ['Box 1'], 'Deck'), true);
+  assert.strictEqual(renameLocations(base(), ['Box 1'], 'Box 1').rows, 0);
+  assert.throws(() => renameLocations(base(), ['Box 1'], '  '), /name/i);
+  assert.throws(() => renameLocations(base(), [], 'X'), /at least one/i);
+});
+
 test('bulk move merges into identical cards at the destination, delete removes rows', () => {
   const { moveCards, removeCards } = require('../src/main/inventory');
   const mk = (id, binder, qty) => ({ id, binder, qty, name: 'Sol Ring', setCode: 'cmd', number: '1', scryfallId: 's1', finish: 'normal', condition: 'near_mint', language: 'en', misprint: false, altered: false });

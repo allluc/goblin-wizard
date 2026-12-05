@@ -10,7 +10,7 @@ const { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey } = requir
 const { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection } = require('./manapool');
 const { SalesStore, normalizeSale, summarize: summarizeSales, salesCsv } = require('./sales');
 const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
-const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards } = require('./inventory');
+const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards, renameLocations, mergesLocations } = require('./inventory');
 const { fetchPrices, fetchCardInfo } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
 
@@ -202,6 +202,15 @@ app.whenReady().then(() => {
     store.data.cards = r.cards; store.save();
     log.info('inventory', `moved ${r.moved} card(s) (${ids.length} rows) to "${String(location).trim()}"`);
     return store.data.cards;
+  });
+  // Rename a location, or merge several into one. A merge can combine rows, so a snapshot is saved first.
+  handle('locations:rename', (_e, names, to) => {
+    const from = Array.isArray(names) ? names.map(String) : [], dest = String(to || '').trim();
+    if (mergesLocations(store.data.cards, from, dest)) autoSnapshot('edit', `Before merging ${from.join(', ')} into ${dest}`.slice(0, 100));
+    const r = renameLocations(store.data.cards, from, dest);
+    store.data.cards = r.cards; store.save();
+    log.info('inventory', `locations ${from.map((f) => `"${f}"`).join(', ')} -> "${dest}": ${r.moved} card(s) in ${r.rows} row(s)`);
+    return { cards: store.data.cards, snapshots: snapshots.list() };
   });
   handle('cards:remove', (_e, ids) => {
     const r = removeCards(store.data.cards, ids);
