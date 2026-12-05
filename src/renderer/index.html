@@ -64,13 +64,14 @@
     <div id="inv">
       <div class="stats" id="stats"></div>
       <div class="toolbar">
-        <input id="q" type="search" placeholder="Search cards…  ( / )" autocomplete="off">
+        <input id="q" type="search" placeholder="Search cards…  ( / )" autocomplete="off" title="Partial words, any order, set code or collector number. Small typos are OK.">
         <select id="f-set"><option value="">All sets</option></select>
         <select id="f-rarity"><option value="">All rarities</option></select>
         <select id="f-finish"><option value="">Any finish</option></select>
         <select id="f-cond"><option value="">Any condition</option></select>
         <label class="switch"><input id="group" type="checkbox"> Group by location</label>
       </div>
+      <p id="q-note" class="muted small q-note" hidden>No exact match, so close matches (small typos) are shown.</p>
       <div class="bulkbar" id="bulkbar" hidden>
         <b id="bulk-count"></b>
         <a href="#" id="bulk-all"></a>
@@ -114,6 +115,10 @@
       <button id="print-pull" class="btn primary">Print pick sheet</button>
       <button id="export-pull" class="btn">Pick sheet CSV</button>
       <button id="export-pack" class="btn">Packing list CSV</button>
+    </div>
+    <div class="toolbar" id="pull-search-row" hidden>
+      <input id="pq" type="search" placeholder="Search the pick sheet: card, set, location or order…" autocomplete="off">
+      <span id="pq-count" class="muted small"></span>
     </div>
     <div id="pull-empty" class="empty small-empty">Your combined pick sheet appears here, grouped by Location.</div>
     <div class="table-wrap"><table id="pull-grid" hidden><thead><tr><th class="tick">✓</th><th class="num">Qty</th><th>Card</th><th>Set</th><th>#</th><th>Cond.</th><th>For order</th></tr></thead><tbody></tbody></table></div>
@@ -286,6 +291,7 @@
 </dialog>
 <div id="card-peek" class="card-peek" aria-hidden="true" hidden><img alt=""><div class="peek-msg"></div><div class="peek-hint"></div></div>
 <div id="toasts" aria-live="polite"></div>
+<script src="search.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

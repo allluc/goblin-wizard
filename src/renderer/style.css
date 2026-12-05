@@ -126,7 +126,12 @@ dialog::backdrop { background:rgba(0,0,0,.45); }
 .drop { position:fixed; inset:0; background:color-mix(in srgb, var(--acc) 22%, transparent); backdrop-filter:blur(2px); display:grid; place-items:center; z-index:30; pointer-events:none; }
 .drop div { background:var(--panel); border:3px dashed var(--acc); border-radius:20px; padding:44px 64px; font-size:20px; font-weight:700; color:var(--acc); }
 
+/* search */
+.q-note { margin:-6px 0 10px; }
+#pull-search-row { margin:0 0 10px; } #pq { flex:1; max-width:420px; }
+#pull-grid tr.search-hidden { display:none; }
 @media print {
+  #pull-grid tr.search-hidden { display:table-row; }
   :root { color-scheme:light; --bg:#fff; --panel:#fff; --panel2:#eee; --line:#bbb; --fg:#000; --mute:#444; --acc:#000; --acc-soft:#ddd; --bad:#b00; }
   body { background:#fff; }
   .top, .toolbar, #collection, #settings, #orders > .panel:first-child, .panel-head .btn, .panel-head.after, #pull-empty, #toasts { display:none !important; }
