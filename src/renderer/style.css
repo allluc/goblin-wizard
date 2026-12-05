@@ -42,17 +42,18 @@ input[type=checkbox] { accent-color:var(--acc); width:16px; height:16px; cursor:
 
 /* layout */
 .tab { display:none; } .tab.active { display:block; }
-#collection.active { display:grid; grid-template-columns:250px 1fr; min-height:calc(100vh - 54px - var(--banner, 0px)); }
-.sidebar { background:var(--panel); border-right:1px solid var(--line); padding:16px; overflow:auto; }
+/* Inventory fills the window below the header; the location list and the content each scroll on their own. */
+#collection.active { display:grid; grid-template-columns:250px 1fr; height:calc(100vh - 54px - var(--banner, 0px)); }
+.sidebar { background:var(--panel); border-right:1px solid var(--line); padding:16px; overflow:auto; display:flex; flex-direction:column; min-height:0; }
 .side-actions { display:flex; flex-direction:column; gap:8px; margin-top:14px; }
 .btn.wide { padding:8px; }
 .sidebar h4 { margin:18px 0 8px; font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--mute); }
-.loc-list { list-style:none; margin:0; padding:0; }
+.loc-list { list-style:none; margin:0 -6px 0 0; padding:0 6px 0 0; flex:1 1 auto; min-height:120px; overflow-y:auto; overscroll-behavior:contain; }
 .loc-list li { display:flex; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:8px; cursor:pointer; }
 .loc-list li:hover { background:var(--panel2); }
 .loc-list li.active { background:var(--acc-soft); color:var(--acc); font-weight:600; }
 .loc-list .n { color:var(--mute); font-variant-numeric:tabular-nums; }
-.content { padding:16px 20px; min-width:0; }
+.content { padding:16px 20px; min-width:0; min-height:0; overflow:auto; }
 
 /* stats */
 .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
