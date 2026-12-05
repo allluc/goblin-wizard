@@ -10,8 +10,23 @@ const { importManaboxCsv, exportManaboxCsv, cardKey } = require('./manabox');
 const { fetchOrders, testConnection } = require('./manapool');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards } = require('./inventory');
 const { fetchPrices } = require('./scryfall');
+const { Snapshots, diffInventories } = require('./snapshots');
 
-let store, win, log, updater, ordersCache = [];
+let store, win, log, updater, snapshots, ordersCache = [];
+
+// Saves an automatic snapshot: kind 'import' right after each CSV upload, kind 'restore' just before a restore
+// (if that one cannot be saved, the restore is stopped and the error reaches the UI).
+function autoSnapshot(kind, reason) {
+  if (!store.data.cards.length) return null;
+  try {
+    const m = snapshots.create({ cards: store.data.cards, appliedOrders: store.data.appliedOrders }, { kind, label: reason });
+    log.info('snapshot', `automatic: ${reason} (${m.rows} rows)`);
+    return m;
+  } catch (err) {
+    log.error('snapshot', err);
+    throw new Error(`Could not save a safety snapshot first, so nothing was changed (${err.message}).`);
+  }
+}
 const PKG = require('../../package.json');
 const REPO = String(PKG.repository).replace(/^github:/, '');
 
@@ -83,6 +98,30 @@ app.whenReady().then(() => {
   });
   log.info('app', `started v${app.getVersion()} on ${process.platform} ${process.arch}`);
 
+  // ---- point-in-time inventory snapshots (sidebar → Snapshots)
+  snapshots = new Snapshots(path.join(app.getPath('userData'), 'snapshots'));
+  handle('snapshots:list', () => snapshots.list());
+  handle('snapshots:create', (_e, label) => {
+    if (!store.data.cards.length) throw new Error('Your inventory is empty, so there is nothing to snapshot yet.');
+    const m = snapshots.create({ cards: store.data.cards, appliedOrders: store.data.appliedOrders }, { kind: 'manual', label });
+    log.info('snapshot', `saved "${m.label}" (${m.rows} rows)`);
+    return snapshots.list();
+  });
+  // What replacing the current inventory with this snapshot would change.
+  handle('snapshots:diff', (_e, id) => { const snap = snapshots.get(id); return { meta: snap.meta, diff: diffInventories(store.data.cards, snap.cards) }; });
+  // Replaces the current inventory (and which orders count as already removed) with the snapshot's.
+  // The current inventory is saved first as a 'restore' snapshot, so the replace can be undone.
+  handle('snapshots:restore', (_e, id) => {
+    const snap = snapshots.get(id);
+    const diff = diffInventories(store.data.cards, snap.cards);
+    const undo = autoSnapshot('restore', snap.meta.kind === 'restore' ? 'Before undoing a restore' : `Before restoring "${snap.meta.label}"`);
+    store.data.cards = snap.cards; store.data.appliedOrders = snap.appliedOrders; store.save();
+    log.info('snapshot', `restored "${snap.meta.label}" from ${snap.meta.createdAt}: ${diff.added.total} added, ${diff.removed.total} removed, ${diff.changed.total} changed`);
+    return { cards: store.data.cards, snapshots: snapshots.list(), restored: snap.meta, diff, undoId: undo ? undo.id : null };
+  });
+  handle('snapshots:delete', (_e, id) => { snapshots.remove(id); log.info('snapshot', `deleted ${id}`); return snapshots.list(); });
+  handle('snapshots:openFolder', () => { fs.mkdirSync(snapshots.dir, { recursive: true }); return shell.openPath(snapshots.dir); });
+
   handle('cards:list', () => store.data.cards);
 
   // Each card's Location comes from the CSV's "Binder Name" column (the file name is used
@@ -111,7 +150,14 @@ app.whenReady().then(() => {
       } catch (err) { log.error('import', `could not import "${path.basename(fp)}": ${err.message}`); results.push({ location: path.basename(fp), error: err.message }); }
     }
     store.save();
-    return { results, cards: store.data.cards };
+    // Snapshot of the inventory as uploaded (the newest 5 uploads are kept). The upload has already been saved,
+    // so a snapshot failure is reported as a warning rather than undoing it.
+    let snapshotWarning = null;
+    if (results.some((r) => !r.error)) {
+      try { autoSnapshot('import', `Uploaded ${filePaths.map((p) => path.basename(p)).join(', ')}`.slice(0, 100)); }
+      catch (err) { snapshotWarning = err.message.replace(/, so nothing was changed/, ''); }
+    }
+    return { results, cards: store.data.cards, snapshotWarning };
   });
 
   // ids: export only those rows (selection or the current view); label names the file, e.g. the location or set.

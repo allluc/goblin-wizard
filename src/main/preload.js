@@ -29,4 +29,10 @@ contextBridge.exposeInMainWorld('api', {
   exportPackingList: call('orders:exportPackingList'),
   exportPullList: call('orders:exportPullList'),
   applyOrders: call('orders:apply'),
+  listSnapshots: call('snapshots:list'),
+  createSnapshot: call('snapshots:create'),
+  snapshotDiff: call('snapshots:diff'),
+  restoreSnapshot: call('snapshots:restore'),
+  deleteSnapshot: call('snapshots:delete'),
+  openSnapshotFolder: call('snapshots:openFolder'),
 });

@@ -195,7 +195,8 @@ async function doImport(paths) {
   await guarded(async () => {
     const r = await window.api.importLocations(paths);
     if (!r) return;
-    setCards(r.cards);
+    setCards(r.cards); loadSnapshots();
+    if (r.snapshotWarning) toast(r.snapshotWarning, 'error', { label: 'View log', fn: openLog });
     const ok = r.results.filter((x) => !x.error), bad = r.results.filter((x) => x.error);
     if (ok.length) toast(`Imported ${ok.length} location${ok.length > 1 ? 's' : ''}: ${ok.map((x) => `${x.location} (${x.copies})`).join(', ')}`, 'good');
     if (bad.length) modal('Some files could not be imported', '<ul>' + bad.map((x) => `<li><b>${esc(x.location)}</b>: ${esc(x.error)}</li>`).join('') + '</ul>');
@@ -332,6 +333,93 @@ $('#check-update').onclick = () => guarded(async () => {
 $('#auto-update').onchange = (e) => guarded(() => window.api.setAutoUpdate(e.target.checked));
 window.api.onUpdateState(renderUpdate);
 
+// ---------- snapshots (sidebar block + Snapshots tab)
+let snaps = [], snapSel = null;
+const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+const showTab = (name) => document.querySelector(`nav button[data-tab="${name}"]`).click();
+async function loadSnapshots() { snaps = await window.api.listSnapshots(); renderSnapSide(); renderSnapList(); }
+function renderSnapSide() {
+  const l = snaps[0];
+  $('#snap-side-note').textContent = l ? `Last saved ${ago(l.createdAt)} · ${snaps.length} kept` : 'None yet. One is saved after each upload.';
+}
+function renderSnapList() {
+  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['restore', 'Before the last restore']];
+  const html = groups.map(([kind, title]) => {
+    const items = snaps.filter((x) => x.kind === kind);
+    return items.length ? `<li class="snap-head"><h5>${title}</h5></li>` + items.map((x) => `<li class="snap-item ${x.id === snapSel ? 'active' : ''}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-pressed="${x.id === snapSel}">
+      <span class="when">${esc(when(x.createdAt))}</span><button class="del" data-del="${esc(x.id)}" type="button" aria-label="Delete this snapshot">Delete</button>
+      <span class="what" title="${esc(x.label)}">${esc(x.label)} · ${x.copies.toLocaleString()} card${x.copies === 1 ? '' : 's'} · ${x.locations} location${x.locations === 1 ? '' : 's'} · ${money(x.value)}</span></li>`).join('') : '';
+  }).join('');
+  $('#snap-list').innerHTML = html || '<li class="muted small">No snapshots yet. One is saved automatically after each CSV upload, or save one now.</li>';
+}
+const SUMMARY = [['copies', 'cards'], ['rows', 'unique rows'], ['locations', 'locations'], ['value', 'est. value']];
+function renderDiff(meta, d, applied, undoId) {
+  $('#snap-diff-empty').hidden = true; $('#snap-diff').hidden = false;
+  $('#snap-diff-title').textContent = (applied ? 'Restored: ' : '') + when(meta.createdAt);
+  $('#snap-diff-sub').textContent = applied
+    ? `"${meta.label}" is now your inventory. These changes were applied. Your previous inventory was saved first, so you can undo this.`
+    : d.same ? `"${meta.label}" is identical to your current inventory. Nothing would change.`
+      : `"${meta.label}". If you replace your current inventory with this snapshot, these are the changes.`;
+  $('#snap-restore').hidden = applied || d.same;
+  $('#snap-undo').hidden = !(applied && undoId); $('#snap-undo').dataset.id = undoId || '';
+  const fmt = (k, v) => (k === 'value' ? money(v) : v.toLocaleString());
+  $('#snap-totals').innerHTML = SUMMARY.map(([k, l]) => {
+    const from = d.current[k], to = d.target[k], delta = Math.round((to - from) * 100) / 100;
+    const dz = delta ? `<span class="delta ${delta > 0 ? 'up' : 'down'}">${delta > 0 ? '+' : '−'}${fmt(k, Math.abs(delta))}</span>` : '';
+    return `<div class="stat"><div class="v">${fmt(k, to)}${dz}</div><div class="l">${l} · ${applied ? 'was' : 'now'} ${fmt(k, from)}</div></div>`;
+  }).join('');
+  const group = (g, tag, cls, title) => !g.total ? '' : `<div class="diff-group"><h4><span class="diff-tag ${cls}">${tag}</span>${title} (${g.total.toLocaleString()})</h4>
+    <div class="table-wrap"><table><thead><tr><th>Card</th><th>Set</th><th>#</th><th>Finish</th><th>Cond.</th><th>Location</th><th class="num">Qty</th></tr></thead><tbody>${
+    g.items.map((r) => `<tr><td class="name">${esc(r.name)}</td><td>${esc(String(r.setCode).toUpperCase())}</td><td>${esc(r.number)}</td><td>${finishPill(r.finish)}</td><td>${condPill(r.condition)}</td><td><span class="loc-chip">${esc(r.location)}</span></td><td class="qty">${r.from} → ${r.to}</td></tr>`).join('')
+    }</tbody></table></div>${g.total > g.items.length ? `<p class="muted small">Showing the first ${g.items.length} of ${g.total.toLocaleString()}.</p>` : ''}</div>`;
+  const verb = applied ? ['Added back', 'Removed', 'Quantity changed'] : ['Would be added back', 'Would be removed', 'Quantity would change'];
+  $('#snap-changes').innerHTML = (applied ? '<div class="snap-done">Restore complete.</div>' : '') +
+    group(d.added, '+', 'add', verb[0]) + group(d.removed, '−', 'rem', verb[1]) + group(d.changed, '±', 'chg', verb[2]);
+}
+async function selectSnapshot(id) {
+  snapSel = id; renderSnapList();
+  await guarded(async () => { const r = await window.api.snapshotDiff(id); renderDiff(r.meta, r.diff, false); });
+}
+async function restoreSnapshot(id, isUndo) {
+  const meta = snaps.find((x) => x.id === id);
+  const cur = cards.reduce((n, c) => n + c.qty, 0);
+  const msg = isUndo
+    ? `Undo the restore and put back the inventory you had before it (${meta ? meta.copies.toLocaleString() : '?'} cards)?`
+    : `Replace your current inventory (${cur.toLocaleString()} cards) with the snapshot from ${meta ? when(meta.createdAt) : 'this date'} (${meta ? meta.copies.toLocaleString() : '?'} cards)?\n\nYour current inventory is saved first, so you can undo this.`;
+  if (!confirm(msg)) return;
+  await guarded(async () => {
+    const r = await window.api.restoreSnapshot(id);
+    setCards(r.cards); snaps = r.snapshots; snapSel = null; renderSnapSide(); renderSnapList();
+    renderDiff(r.restored, r.diff, true, r.undoId);
+    toast(isUndo ? 'Restore undone.' : `Inventory replaced with the snapshot from ${when(r.restored.createdAt)}.`, 'good');
+  });
+}
+$('#snap-list').addEventListener('click', (e) => {
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    e.stopPropagation();
+    const m = snaps.find((x) => x.id === del.dataset.del);
+    if (!confirm(`Delete the snapshot from ${m ? when(m.createdAt) : 'this date'}? This cannot be undone.`)) return;
+    guarded(async () => { snaps = await window.api.deleteSnapshot(del.dataset.del); if (snapSel === del.dataset.del) { snapSel = null; $('#snap-diff').hidden = true; $('#snap-diff-empty').hidden = false; } renderSnapSide(); renderSnapList(); });
+    return;
+  }
+  const li = e.target.closest('.snap-item'); if (li) selectSnapshot(li.dataset.id);
+});
+$('#snap-list').addEventListener('keydown', (e) => { const li = e.target.closest('.snap-item'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectSnapshot(li.dataset.id); } });
+$('#snap-restore').onclick = () => snapSel && restoreSnapshot(snapSel, false);
+$('#snap-undo').onclick = () => $('#snap-undo').dataset.id && restoreSnapshot($('#snap-undo').dataset.id, true);
+const saveSnapshot = (name) => guarded(async () => { snaps = await window.api.createSnapshot(name); renderSnapSide(); renderSnapList(); toast('Snapshot saved.', 'good'); });
+$('#snap-save').onclick = async () => { await saveSnapshot($('#snap-name').value); $('#snap-name').value = ''; };
+$('#snap-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#snap-save').click(); });
+$('#snap-quick').onclick = () => saveSnapshot('');
+$('#snap-open').onclick = () => showTab('snapshots');
+$('#snap-folder').onclick = () => window.api.openSnapshotFolder();
+document.querySelector('nav button[data-tab="snapshots"]').addEventListener('click', () => guarded(async () => {
+  await loadSnapshots();
+  if (snapSel && snaps.some((x) => x.id === snapSel)) selectSnapshot(snapSel);
+}));
+
 // ---------- settings
 async function loadSettings() {
   const s = await window.api.getSettings(); $('#mp-email').value = s.email || '';
@@ -346,4 +434,4 @@ $('#save-settings').onclick = () => guarded(async () => {
 $('#test-settings').onclick = () => guarded(async () => { await window.api.testSettings(); toast('Connected to Mana Pool', 'good'); });
 $('#clear-token').onclick = () => guarded(async () => { await window.api.clearToken(); toast('Token removed'); loadSettings(); });
 
-(async () => { setCards(await window.api.listCards()); loadSettings(); refreshLogBadge(); renderUpdate(await window.api.updateState()); })();
+(async () => { setCards(await window.api.listCards()); loadSettings(); refreshLogBadge(); loadSnapshots(); renderUpdate(await window.api.updateState()); })();

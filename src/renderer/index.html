@@ -12,6 +12,7 @@
   <nav>
     <button data-tab="collection" class="active">Inventory</button>
     <button data-tab="orders">Orders <span id="order-badge" class="badge" hidden></span></button>
+    <button data-tab="snapshots">Snapshots</button>
     <button data-tab="settings">Settings</button>
   </nav>
   <div id="status" class="status" role="status"></div>
@@ -36,6 +37,14 @@
     </div>
     <h4>Locations</h4>
     <ul id="locations" class="loc-list"></ul>
+    <div class="snap-side">
+      <h4>Snapshots</h4>
+      <p id="snap-side-note" class="muted small">No snapshots yet.</p>
+      <div class="snap-side-row">
+        <button id="snap-quick" class="btn" type="button" title="Save a snapshot of your whole inventory now">Save now</button>
+        <button id="snap-open" class="btn" type="button">View all</button>
+      </div>
+    </div>
   </aside>
   <section class="content">
     <div id="empty" class="empty" hidden>
@@ -105,6 +114,31 @@
       <button id="apply-orders" class="btn warn">Remove picked cards from inventory</button>
       <button id="export-mb2" class="btn">Export for ManaBox</button>
       <span class="muted small">Each order is only ever subtracted once.</span>
+    </div>
+  </section>
+</main>
+
+<!-- ============ SNAPSHOTS ============ -->
+<main id="snapshots" class="tab">
+  <section class="panel snap-list-panel">
+    <div class="panel-head"><h3>Snapshots</h3><span class="spacer"></span><button id="snap-folder" class="btn" type="button" title="Show the snapshot files on disk">Open folder</button></div>
+    <p class="muted small">A copy of your whole inventory is saved after each CSV upload (the last 5 uploads are kept). Save your own any time; those stay until you delete them.</p>
+    <div class="toolbar">
+      <input id="snap-name" type="text" placeholder="Name this snapshot (optional)" maxlength="100" autocomplete="off" aria-label="Snapshot name">
+      <button id="snap-save" class="btn primary" type="button">Save snapshot now</button>
+    </div>
+    <ul id="snap-list" class="snap-list"></ul>
+  </section>
+  <section class="panel snap-diff-panel">
+    <div id="snap-diff-empty" class="empty small-empty">Pick a snapshot to see how it differs from your current inventory.</div>
+    <div id="snap-diff" hidden>
+      <div class="panel-head"><h3 id="snap-diff-title"></h3><span class="spacer"></span>
+        <button id="snap-undo" class="btn" type="button" hidden>Undo this restore</button>
+        <button id="snap-restore" class="btn warn" type="button">Replace current inventory with this snapshot</button>
+      </div>
+      <p id="snap-diff-sub" class="muted small"></p>
+      <div class="stats" id="snap-totals"></div>
+      <div id="snap-changes"></div>
     </div>
   </section>
 </main>
