@@ -72,10 +72,15 @@ test('same card from two orders shares stock across a batch without overselling'
   assert.strictEqual(lines.find((l) => l.shortfall).shortfall, 2);
 });
 
-test('location comes from the file name, overriding the Binder Name column', () => {
-  const cards = importManaboxCsv(MB, { location: 'Shelf A' });
-  assert.ok(cards.every((c) => c.binder === 'Shelf A'));
-  assert.strictEqual(cards.length, 3);
+test('location comes from the Binder Name column; the file name only fills blanks', () => {
+  const cards = importManaboxCsv(MB, { fallbackLocation: 'Shelf A' });
+  assert.deepStrictEqual(cards.map((c) => c.binder), ['Trade Binder', 'Trade Binder', 'Bulk Box']);
+  const mixed = MB.split('\n').slice(0, 2).join('\n') + '\n' +
+    ' Box 2 ,binder,Sol Ring,c21,Commander 2021,263,normal,uncommon,1,1,abc,1.5,false,false,near_mint,en,USD\n' +
+    ',binder,Sol Ring,c21,Commander 2021,263,normal,uncommon,1,1,abc,1.5,false,false,near_mint,en,USD';
+  const out = importManaboxCsv(mixed, { fallbackLocation: 'Shelf A' });
+  assert.deepStrictEqual(out.map((c) => c.binder).sort(), ['Box 2', 'Shelf A', 'Trade Binder']);
+  assert.strictEqual(importManaboxCsv(mixed).find((c) => c.name === 'Sol Ring' && c.number === '263' && c.binder !== 'Box 2').binder, 'Unsorted');
 });
 
 test('applyOrders decrements and reports unmatched', () => {

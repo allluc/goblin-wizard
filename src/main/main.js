@@ -85,8 +85,9 @@ app.whenReady().then(() => {
 
   handle('cards:list', () => store.data.cards);
 
-  // Imports only: each CSV's filename is stored as the Location of every card in it.
-  // Re-importing a file replaces just that location.
+  // Each card's Location comes from the CSV's "Binder Name" column (the file name is used
+  // only for rows where that column is blank), so one file can hold several locations.
+  // Re-importing replaces just the locations that appear in the file.
   // `paths` comes from drag-and-drop; without it we show the file picker.
   handle('cards:importLocations', async (_e, paths) => {
     let filePaths = (paths || []).filter((p) => /\.csv$/i.test(p));
@@ -97,13 +98,17 @@ app.whenReady().then(() => {
     }
     const results = [];
     for (const fp of filePaths) {
-      const location = path.basename(fp, path.extname(fp));
+      const fileName = path.basename(fp, path.extname(fp));
       try {
-        const incoming = importManaboxCsv(fs.readFileSync(fp, 'utf8'), { location });
-        store.data.cards = store.data.cards.filter((c) => c.binder !== location).concat(incoming);
-        results.push({ location, rows: incoming.length, copies: incoming.reduce((n, c) => n + c.qty, 0) });
-        log.info('import', `location "${location}": ${incoming.length} rows`);
-      } catch (err) { log.error('import', `could not import "${path.basename(fp)}": ${err.message}`); results.push({ location, error: err.message }); }
+        const incoming = importManaboxCsv(fs.readFileSync(fp, 'utf8'), { fallbackLocation: fileName });
+        const locations = [...new Set(incoming.map((c) => c.binder))];
+        store.data.cards = store.data.cards.filter((c) => !locations.includes(c.binder)).concat(incoming);
+        for (const location of locations) {
+          const inLoc = incoming.filter((c) => c.binder === location);
+          results.push({ location, rows: inLoc.length, copies: inLoc.reduce((n, c) => n + c.qty, 0) });
+          log.info('import', `location "${location}" from "${path.basename(fp)}": ${inLoc.length} rows`);
+        }
+      } catch (err) { log.error('import', `could not import "${path.basename(fp)}": ${err.message}`); results.push({ location: path.basename(fp), error: err.message }); }
     }
     store.save();
     return { results, cards: store.data.cards };
