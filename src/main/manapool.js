@@ -122,6 +122,45 @@ async function fetchInventory({ email, token, fetchImpl, sleep, limit = 1000, ma
   throw new Error(`Mana Pool returned more than ${maxPages} pages of inventory; stopped so the check would not run forever.`);
 }
 
+// Raw order summaries, all pages (no line items). Used by the Sales tab to find new orders and status changes.
+async function listOrderSummaries({ email, token, since, fetchImpl, sleep, limit = 500, maxPages = 400 }) {
+  const api = makeClient({ email, token, fetchImpl, sleep });
+  const out = [];
+  let cursor;
+  for (let page = 0; page < maxPages; page++) {
+    const body = await api.get('/seller/orders', { limit, cursor, since });
+    out.push(...(body.orders || []));
+    cursor = body.pagination && body.pagination.next_cursor;
+    if (!cursor) return out;
+  }
+  throw new Error(`Mana Pool returned more than ${maxPages} pages of orders; stopped so the sync would not run forever.`);
+}
+
+// Raw order details (line items, payment, shipping address) for the given ids, 4 at a time.
+async function fetchOrderDetails({ email, token, ids, fetchImpl, sleep, onEach }) {
+  const api = makeClient({ email, token, fetchImpl, sleep });
+  let done = 0;
+  return mapLimit(ids, 4, async (id) => {
+    const o = (await api.get(`/seller/orders/${encodeURIComponent(id)}`)).order;
+    onEach?.(++done, ids.length);
+    return o;
+  });
+}
+
+// Every payout, newest first as Mana Pool returns them.
+async function fetchPayouts({ email, token, fetchImpl, sleep, maxPages = 100 }) {
+  const api = makeClient({ email, token, fetchImpl, sleep });
+  const out = [];
+  let cursor;
+  for (let page = 0; page < maxPages; page++) {
+    const body = await api.get('/seller/payouts', { limit: 100, cursor });
+    out.push(...(body.payouts || []));
+    cursor = body.pagination && body.pagination.next_cursor;
+    if (!cursor) break;
+  }
+  return out;
+}
+
 // Cheap credential check: asks for one order summary.
 async function testConnection(creds) {
   const api = makeClient(creds);
@@ -129,4 +168,4 @@ async function testConnection(creds) {
   return true;
 }
 
-module.exports = { fetchOrders, fetchInventory, testConnection, normalizeOrder, normalizeSingle, normalizeCondition, BASE_URL, SAMPLE_ORDER_ID };
+module.exports = { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection, normalizeOrder, normalizeSingle, normalizeCondition, BASE_URL, SAMPLE_ORDER_ID };

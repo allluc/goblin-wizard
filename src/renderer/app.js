@@ -13,7 +13,10 @@ const money = (v) => (v == null ? '—' : '$' + v.toLocaleString(undefined, { mi
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const val = (c, k) => (k === 'total' ? (c.price ?? -1) * c.qty : k === 'rarity' ? RARITY[c.rarity] || 0 : c[k]);
 const condPill = (c) => `<span class="pill ${(COND[c] || '').toLowerCase()}" title="${esc(c)}">${COND[c] || esc(c)}</span>`;
-const finishPill = (f) => (f === 'normal' ? '' : `<span class="pill ${esc(f)}">${esc(f.toUpperCase())}</span>`);
+const TREAT = { showcase: 'Showcase', extendedart: 'Extended art', borderless: 'Borderless', fullart: 'Full art' };
+// Finish pill (foil / etched) plus a pill per special treatment (showcase, borderless…) from Scryfall.
+const finishPill = (f, treatment) => (f === 'normal' ? '' : `<span class="pill ${esc(f)}">${esc(f.toUpperCase())}</span>`) +
+  (Array.isArray(treatment) ? treatment.filter((t) => TREAT[t]).map((t) => ` <span class="pill treat ${t}" title="${TREAT[t]}">${TREAT[t].toUpperCase()}</span>`).join('') : '');
 
 // ---------- feedback
 function toast(msg, type = '', action) {
@@ -70,6 +73,10 @@ function setCards(list) {
   fillSelect('#f-set', cards.map((c) => c.setCode.toUpperCase()));
   fillSelect('#f-rarity', cards.map((c) => c.rarity));
   fillSelect('#f-finish', cards.map((c) => c.finish));
+  const treat = new Set(cards.flatMap((c) => c.treatment || []));
+  const ff = $('#f-finish'), keep = ff.value;
+  for (const t of Object.keys(TREAT)) if (treat.has(t)) ff.append(new Option(TREAT[t], 't:' + t));
+  ff.value = keep;
   fillSelect('#f-cond', cards.map((c) => c.condition));
   page = 0; render();
 }
@@ -77,7 +84,7 @@ function filtered(ignoreLocation) {
   const q = $('#q').value.trim().toLowerCase();
   const f = { setCode: $('#f-set').value.toLowerCase(), rarity: $('#f-rarity').value, finish: $('#f-finish').value, condition: $('#f-cond').value };
   return cards.filter((c) => (ignoreLocation || !curLoc || c.binder === curLoc) && (!q || c.name.toLowerCase().includes(q)) &&
-    Object.entries(f).every(([k, v]) => !v || c[k] === v));
+    Object.entries(f).every(([k, v]) => !v || (k === 'finish' && v.startsWith('t:') ? (c.treatment || []).includes(v.slice(2)) : c[k] === v)));
 }
 function renderSidebar() {
   const by = new Map();
@@ -109,7 +116,7 @@ function render() {
       html += `<tr class="group"><td colspan="${COLS.length + 1}">${esc(c.binder)} · ${inB.reduce((n, r) => n + r.qty, 0)} cards · ${money(inB.reduce((n, r) => n + (r.price ?? 0) * r.qty, 0))}</td></tr>`;
     }
     html += `<tr class="${invSel.has(c.id) ? 'picked' : ''}"><td class="tick"><input type="checkbox" class="rowsel" data-id="${esc(c.id)}" ${invSel.has(c.id) ? 'checked' : ''} aria-label="Select card"></td><td class="name"><span class="dot ${esc(c.rarity)}" title="${esc(c.rarity)}"></span>${esc(c.name)}</td><td>${esc(c.setCode.toUpperCase())}</td>
-      <td>${esc(c.number)}</td><td>${finishPill(c.finish)}</td><td>${condPill(c.condition)}</td><td>${esc(c.language)}</td>
+      <td>${esc(c.number)}</td><td>${finishPill(c.finish, c.treatment)}</td><td>${condPill(c.condition)}</td><td>${esc(c.language)}</td>
       <td><span class="loc-chip">${esc(c.binder)}</span></td>
       <td class="num"><input class="qty" type="number" min="0" value="${c.qty}" data-id="${esc(c.id)}" aria-label="Quantity"></td>
       <td class="num">${money(c.price)}</td><td class="num">${money(c.price == null ? null : c.price * c.qty)}</td></tr>`;
@@ -428,6 +435,157 @@ document.querySelector('nav button[data-tab="snapshots"]').addEventListener('cli
   await loadSnapshots();
   if (snapSel && snaps.some((x) => x.id === snapSel)) selectSnapshot(snapSel);
 }));
+
+// ---------- sales (Sales tab)
+let salesRange = '30d', salesMetric = 'revenue', salesData = null;
+const cash = (c) => money((c || 0) / 100);
+const cashShort = (c) => { const d = (c || 0) / 100; return d >= 1e6 ? '$' + (d / 1e6).toFixed(1) + 'M' : d >= 1e4 ? '$' + Math.round(d / 1e3) + 'k' : d >= 1e3 ? '$' + (d / 1e3).toFixed(1) + 'k' : '$' + Math.round(d); };
+const num = (n) => (n || 0).toLocaleString();
+const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '—');
+const metricVal = (e) => (salesMetric === 'revenue' ? e.revenue : e.cards);
+const metricFmt = (v) => (salesMetric === 'revenue' ? cash(v) : num(v) + ' card' + (v === 1 ? '' : 's'));
+const tipRows = (title, rows) => `<b>${esc(title)}</b>` + rows.map(([l, v]) => `<div class="r"><span>${esc(l)}</span><span>${esc(v)}</span></div>`).join('');
+
+// One tooltip for every chart: any element with data-tip shows it while hovered.
+const vizTip = $('#viz-tip');
+$('#sales').addEventListener('mousemove', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { vizTip.hidden = true; return; }
+  if (vizTip.dataset.for !== t.dataset.tip) { vizTip.innerHTML = t.dataset.tip; vizTip.dataset.for = t.dataset.tip; }
+  vizTip.hidden = false;
+  const w = vizTip.offsetWidth, h = vizTip.offsetHeight;
+  vizTip.style.left = Math.min(e.clientX + 14, innerWidth - w - 8) + 'px';
+  vizTip.style.top = (e.clientY + 16 + h > innerHeight ? e.clientY - h - 12 : e.clientY + 16) + 'px';
+});
+$('#sales').addEventListener('mouseleave', () => { vizTip.hidden = true; });
+
+function renderSalesKpis(d) {
+  const k = d.kpis, p = d.payoutTotals;
+  const tile = (v, l, sub) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div>${sub ? `<div class="s">${sub}</div>` : ''}</div>`;
+  $('#sales-kpis').innerHTML =
+    tile(cash(k.subtotal), 'card sales', `+ ${cash(k.shipping)} shipping paid by buyers`) +
+    tile(cash(k.net), 'yours after fees', `with shipping · fees ${cash(k.fee)} (${pct(k.fee, k.total)})`) +
+    tile(num(k.orders), 'orders', k.refundedOrders ? `${num(k.refundedOrders)} refunded (${cash(k.refundedCents)}), not counted` : 'none refunded') +
+    tile(num(k.cards), 'cards sold', k.orders ? `${(k.cards / k.orders).toFixed(1)} per order` : '') +
+    tile(cash(k.orders ? k.total / k.orders : 0), 'average order', 'what the buyer paid, with shipping') +
+    tile(cash(k.cards ? k.subtotal / k.cards : 0), 'average card price', '') +
+    tile(num(k.buyers), 'buyers', `${num(k.repeatBuyers)} bought more than once`) +
+    tile(cash(p.paid), 'paid out', `${cash(p.pending)} pending in the next payout`);
+}
+
+const roundTop = (x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h)); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; };
+function niceMax(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; }
+function renderSalesTimeline(d) {
+  const W = 1000, H = 230, L = 56, R = 8, T = 10, B = 26, pw = W - L - R, ph = H - T - B;
+  const t = d.timeline, n = Math.max(t.length, 1), vals = t.map(metricVal), max = niceMax(Math.max(...vals, 0));
+  const unitWord = { day: 'day', week: 'week', month: 'month' }[d.unit];
+  $('#sales-time-title').textContent = `${salesMetric === 'revenue' ? 'Card sales' : 'Cards sold'} by ${unitWord}`;
+  const best = t.reduce((b, x) => (metricVal(x) > metricVal(b || x) ? x : b || x), null);
+  const label = (iso) => { const x = new Date(iso); return d.unit === 'month' ? x.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }) : x.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+  $('#sales-time-note').textContent = best && metricVal(best) ? `Best ${unitWord}: ${d.unit === 'week' ? 'week of ' : ''}${label(best.start)}, ${metricFmt(metricVal(best))}` : '';
+  const fmtAxis = (v) => (salesMetric === 'revenue' ? cashShort(v) : num(v));
+  let g = '<g class="grid axis">';
+  for (let i = 0; i <= 4; i++) { const v = (max / 4) * i, y = T + ph - (ph * v) / max; g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 8}" y="${y + 4}" text-anchor="end">${fmtAxis(v)}</text>`; }
+  g += '</g>';
+  const bw = pw / n, w = Math.max(2, Math.min(28, bw - 2)), every = Math.ceil(n / 8);
+  let bars = '', xl = '<g class="axis">';
+  t.forEach((x, i) => {
+    const v = metricVal(x), h = (ph * v) / max, cx = L + bw * i + bw / 2;
+    const title = d.unit === 'week' ? 'Week of ' + label(x.start) : d.unit === 'month' ? new Date(x.start).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : new Date(x.start).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const tip = tipRows(title, [['Card sales', cash(x.revenue)], ['Yours after fees, with shipping', cash(x.net)], ['Cards sold', num(x.cards)], ['Orders', num(x.orders)]]);
+    bars += `<rect class="hit" x="${L + bw * i}" y="${T}" width="${bw}" height="${ph}" data-tip="${esc(tip)}"/>` + (v > 0 ? `<path class="bar" d="${roundTop(cx - w / 2, T + ph - h, w, h, 4)}"/>` : '');
+    if (i % every === 0) xl += `<text x="${cx}" y="${H - 6}" text-anchor="middle">${esc(label(x.start))}</text>`;
+  });
+  xl += '</g>';
+  $('#sales-time').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc($('#sales-time-title').textContent)}">${g}${bars}<line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" stroke="var(--mute)"/>${xl}</svg>`;
+}
+
+// US tile map: one square per state (plus DC and PR), laid out roughly where the state sits.
+const US_TILES = { AK: [0, 0], ME: [11, 0], VT: [10, 1], NH: [11, 1], WA: [1, 2], ID: [2, 2], MT: [3, 2], ND: [4, 2], MN: [5, 2], IL: [6, 2], WI: [7, 2], MI: [8, 2], NY: [9, 2], RI: [10, 2], MA: [11, 2],
+  OR: [1, 3], NV: [2, 3], WY: [3, 3], SD: [4, 3], IA: [5, 3], IN: [6, 3], OH: [7, 3], PA: [8, 3], NJ: [9, 3], CT: [10, 3], CA: [1, 4], UT: [2, 4], CO: [3, 4], NE: [4, 4], MO: [5, 4], KY: [6, 4], WV: [7, 4], VA: [8, 4], MD: [9, 4], DE: [10, 4],
+  AZ: [2, 5], NM: [3, 5], KS: [4, 5], AR: [5, 5], TN: [6, 5], NC: [7, 5], SC: [8, 5], DC: [9, 5], OK: [4, 6], LA: [5, 6], MS: [6, 6], AL: [7, 6], GA: [8, 6], HI: [0, 7], TX: [4, 7], FL: [9, 7], PR: [11, 7] };
+const STATE_NAME = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'Washington, DC', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', PR: 'Puerto Rico' };
+function renderSalesMap(d) {
+  const by = Object.fromEntries(d.states.map((s) => [s.key, s]));
+  // Five color steps, split so each holds about the same number of states (quantiles), so one big state doesn't wash out the rest.
+  const vals = d.states.filter((s) => US_TILES[s.key]).map(metricVal).filter((v) => v > 0).sort((a, b) => a - b);
+  const cuts = [1, 2, 3, 4].map((i) => vals[Math.min(vals.length - 1, Math.floor((vals.length * i) / 5))]);
+  const step = (v) => (!(v > 0) ? 0 : 1 + cuts.filter((c) => v > c).length);
+  const S = 46, colors = ['var(--panel2)', 'var(--seq-1)', 'var(--seq-2)', 'var(--seq-3)', 'var(--seq-4)', 'var(--seq-5)'];
+  let tiles = '';
+  for (const [st, [cx, cy]] of Object.entries(US_TILES)) {
+    const e = by[st], v = e ? metricVal(e) : 0, k = step(v);
+    const tip = e ? tipRows(STATE_NAME[st] || st, [['Card sales', cash(e.revenue)], ['Cards', num(e.cards)], ['Orders', num(e.orders)], ['Share of sales', pct(e.revenue, d.kpis.subtotal)]]) : tipRows(STATE_NAME[st] || st, [['Orders', 'none']]);
+    tiles += `<g data-tip="${esc(tip)}"><rect class="tile" x="${cx * S}" y="${cy * S}" width="${S}" height="${S}" rx="5" fill="${colors[k]}"/><text class="${k === 0 ? 'none' : k >= 4 ? 'on-light' : 'on-dark'}" x="${cx * S + S / 2}" y="${cy * S + S / 2 + 4}" text-anchor="middle">${st}</text></g>`;
+  }
+  $('#sales-map').innerHTML = `<svg class="map" viewBox="-2 -2 ${12 * S + 4} ${8 * S + 4}" role="img" aria-label="Map of sales by US state">${tiles}</svg>`;
+  $('#sales-map').classList.add('map');
+  const f = (v) => (salesMetric === 'revenue' ? cashShort(v) : num(v));
+  const lo = [vals[0], ...cuts.map((c) => c)], hi = [...cuts, vals[vals.length - 1]];
+  $('#sales-map-legend').innerHTML = `<span><i class="sw s0"></i>No orders</span>` + (vals.length ? [1, 2, 3, 4, 5].map((k) => (lo[k - 1] == null ? '' : `<span><i class="sw s${k}"></i>${k === 1 ? f(lo[0]) + '–' : 'up to '}${f(hi[k - 1])}</span>`)).filter((x, i, a) => x && a.indexOf(x) === i).join('') : '');
+  const intl = d.countries;
+  const unknown = by['??'];
+  $('#sales-map-note').textContent = [salesMetric === 'revenue' ? 'Color shows card sales' : 'Color shows cards sold',
+    intl.length ? `${num(intl.reduce((n, c) => n + c.orders, 0))} order(s) outside the US: ${intl.slice(0, 4).map((c) => c.key).join(', ')}${intl.length > 4 ? '…' : ''}` : '',
+    unknown ? `${num(unknown.orders)} with no state` : ''].filter(Boolean).join(' · ');
+  const top = d.states.filter((s) => s.key !== '??').slice(0, 12);
+  $('#sales-states').innerHTML = hbars(top.map((s) => ({ ...s, label: STATE_NAME[s.key] || s.key })), d.kpis, 12);
+}
+
+// Horizontal bar list: label, bar scaled to the biggest row, value and share.
+function hbars(list, k, limit = 12) {
+  if (!list.length) return '<p class="muted small">No sales in this range.</p>';
+  const shown = list.slice(0, limit), max = Math.max(...shown.map(metricVal), 1), total = salesMetric === 'revenue' ? k.subtotal : k.cards;
+  return `<div class="hbars">${shown.map((e) => {
+    const v = metricVal(e), name = e.label ? `${e.key} · ${e.label}` : e.key;
+    const tip = tipRows(name, [['Card sales', cash(e.revenue)], ['Cards sold', num(e.cards)], ['Share', pct(v, total)]].concat(e.orders != null ? [['Orders', num(e.orders)]] : []));
+    return `<div class="row-hit" data-tip="${esc(tip)}"><span class="lab" title="${esc(name)}">${esc(e.label && e.key.length <= 5 ? e.label : name)}</span><span class="track"><span class="fill" data-w="${((v / max) * 100).toFixed(2)}"></span></span><span class="val">${metricFmt(v)}<small>${pct(v, total)}</small></span></div>`;
+  }).join('')}${list.length > limit ? `<span class="more muted small">and ${list.length - limit} more</span>` : ''}</div>`;
+}
+const BREAKDOWNS = [['type', 'Card type'], ['color', 'Color'], ['rarity', 'Rarity'], ['set', 'Set'], ['price', 'Price per card'], ['finish', 'Finish'], ['treatment', 'Showcase & special art'], ['condition', 'Condition'], ['language', 'Language']];
+function renderSalesBreakdowns(d) {
+  $('#sales-breakdowns').innerHTML = BREAKDOWNS.map(([key, title]) => {
+    const list = salesMetric === 'cards' && (key === 'set') ? [...d.breakdowns[key]].sort((a, b) => b.cards - a.cards) : d.breakdowns[key];
+    return `<section class="panel sales-card"><div class="panel-head"><h3>${title}</h3><span class="spacer"></span><span class="muted small">${list.length} group${list.length === 1 ? '' : 's'}</span></div>${hbars(list, d.kpis, key === 'set' ? 10 : 12)}</section>`;
+  }).join('');
+}
+function renderSalesTables(d) {
+  $('#sales-top').innerHTML = d.topCards.length ? `<table><thead><tr><th>Card</th><th>Set</th><th>Finish</th><th class="num">Sold</th><th class="num">Orders</th><th class="num">Sales</th></tr></thead><tbody>${
+    d.topCards.slice(0, 25).map((c) => `<tr><td class="name">${esc(c.name)}</td><td>${esc(String(c.setCode).toUpperCase())} ${esc(c.number)}</td><td>${finishPill(c.finish, c.treatment)}</td><td class="num">${num(c.cards)}</td><td class="num">${num(c.orders)}</td><td class="num">${cash(c.revenue)}</td></tr>`).join('')
+  }</tbody></table>` : '<p class="muted small">No sales in this range.</p>';
+  const STATUS = { completed: 'Paid', pending: 'On its way', attempting_transfer: 'Sending', uninitiated: 'Next payout (estimate)', failed: 'Failed' };
+  $('#sales-payouts').innerHTML = d.payouts.length ? `<table><thead><tr><th>Date</th><th>Status</th><th class="num">Orders</th><th class="num">Gross</th><th class="num">Fees</th><th class="num">Net</th></tr></thead><tbody>${
+    d.payouts.map((p) => `<tr><td>${esc(new Date(p.completedAt || p.createdAt).toLocaleDateString())}</td><td><span class="pill ${p.status === 'completed' ? 'good' : p.status === 'failed' ? 'bad' : ''}">${esc(STATUS[p.status] || p.status)}</span></td><td class="num">${num(p.orders)}</td><td class="num">${cash(p.gross)}</td><td class="num">${cash(p.fees + (p.deductions || 0))}</td><td class="num">${cash(p.net)}</td></tr>`).join('')
+  }</tbody></table>` : '<p class="muted small">No payouts in this range.</p>';
+  $('#sales-payout-note').textContent = `${cash(d.payoutTotals.paid)} paid in this range`;
+}
+function renderSales() {
+  const d = salesData; if (!d) return;
+  const has = d.totalOrdersStored > 0;
+  $('#sales-empty').hidden = has; $('#sales-body').hidden = !has;
+  $('#sales-synced').textContent = d.syncedAt ? `Synced ${ago(d.syncedAt)} · ${num(d.totalOrdersStored)} orders stored` : '';
+  if (!has) return;
+  renderSalesKpis(d); renderSalesTimeline(d); renderSalesMap(d); renderSalesBreakdowns(d); renderSalesTables(d);
+  document.querySelectorAll('#sales .fill[data-w]').forEach((el) => { el.style.width = el.dataset.w + '%'; });
+}
+async function loadSales() { salesData = await window.api.salesSummary(salesRange); renderSales(); }
+const segPick = (sel, attr, fn) => $(sel).addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  $(sel).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); fn(b.dataset[attr]);
+});
+segPick('#sales-range', 'range', (r) => { salesRange = r; guarded(loadSales); });
+segPick('#sales-metric', 'metric', (m) => { salesMetric = m; renderSales(); });
+window.api.onSalesProgress((p) => { $('#sales-progress').textContent = p.step; });
+$('#sales-sync').onclick = () => guarded(async () => {
+  $('#sales-sync').disabled = true; $('#sales-progress').textContent = 'Starting…';
+  try {
+    const r = await window.api.syncSales();
+    toast(r.newOrders ? `Synced: ${num(r.newOrders)} new order${r.newOrders === 1 ? '' : 's'}.` : 'Synced: no new orders.', 'good');
+    await loadSales();
+  } finally { $('#sales-sync').disabled = false; $('#sales-progress').textContent = ''; }
+});
+$('#sales-export').onclick = () => guarded(async () => { const p = await window.api.exportSales(salesRange); if (p) toast('Saved ' + p, 'good'); });
+document.querySelector('nav button[data-tab="sales"]').addEventListener('click', () => guarded(loadSales));
 
 // ---------- reconcile with Mana Pool (Reconcile tab)
 let recSel = null; // Set of location names to check

@@ -6,7 +6,39 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i; // one malformed id 400s the whole batch
 const BATCH = 75;
 
-async function fetchPrices(scryfallIds, {
+async function fetchPrices(scryfallIds, opts = {}) {
+  return fetchCollection(scryfallIds, opts, (c) => ({ normal: num(c.prices?.usd), foil: num(c.prices?.usd_foil), etched: num(c.prices?.usd_etched), treatment: treatmentOf(c) }));
+}
+
+// Special frames and art, from Scryfall's frame_effects, border_color and full_art: [] for a regular card.
+// Mana Pool's own data only has the finish (non-foil, foil, etched), so this is the only source.
+const TREATMENTS = ['showcase', 'extendedart', 'borderless', 'fullart'];
+function treatmentOf(c) {
+  const fx = new Set([...(c.frame_effects || []), ...((c.card_faces && c.card_faces[0] && c.card_faces[0].frame_effects) || [])]);
+  const t = [];
+  if (fx.has('showcase')) t.push('showcase');
+  if (fx.has('extendedart')) t.push('extendedart');
+  if (c.border_color === 'borderless') t.push('borderless');
+  if (c.full_art) t.push('fullart');
+  return t;
+}
+
+// What the Sales tab needs to group sold cards: type line, colors, rarity, set name.
+// Double-faced cards keep their colors on the faces; the front face counts.
+async function fetchCardInfo(scryfallIds, opts = {}) {
+  return fetchCollection(scryfallIds, opts, (c) => {
+    const front = (c.card_faces && c.card_faces[0]) || {};
+    return {
+      type: c.type_line || front.type_line || '',
+      colors: c.colors || front.colors || [],
+      rarity: c.rarity || '',
+      set: c.set || '', setName: c.set_name || '', treatment: treatmentOf(c),
+    };
+  });
+}
+
+// POSTs ids to /cards/collection in batches of 75 and returns { [id]: pick(card) }.
+async function fetchCollection(scryfallIds, {
   fetchImpl = fetch,
   onProgress,
   onRetry,
@@ -15,7 +47,7 @@ async function fetchPrices(scryfallIds, {
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   now = Date.now,
   userAgent = 'GoblinWizard',
-} = {}) {
+} = {}, pick) {
   const ids = [...new Set(scryfallIds.filter((id) => UUID.test(id || '')))];
   const prices = {};
   let lastStart = -Infinity;
@@ -50,7 +82,7 @@ async function fetchPrices(scryfallIds, {
   for (let i = 0; i < ids.length; i += BATCH) {
     const body = await post(ids.slice(i, i + BATCH));
     for (const c of body.data || []) {
-      prices[c.id] = { normal: num(c.prices?.usd), foil: num(c.prices?.usd_foil), etched: num(c.prices?.usd_etched) };
+      prices[c.id] = pick(c);
     }
     onProgress?.(Math.min(i + BATCH, ids.length), ids.length);
   }
@@ -67,4 +99,4 @@ function retryAfterMs(res) {
 }
 
 const num = (v) => (v == null ? null : Number(v));
-module.exports = { fetchPrices };
+module.exports = { fetchPrices, fetchCardInfo, treatmentOf, TREATMENTS };

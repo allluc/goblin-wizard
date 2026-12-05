@@ -7,13 +7,14 @@ const { Logger } = require('./logger');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey } = require('./manabox');
-const { fetchOrders, fetchInventory, testConnection } = require('./manapool');
+const { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection } = require('./manapool');
+const { SalesStore, normalizeSale, summarize: summarizeSales, salesCsv } = require('./sales');
 const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards } = require('./inventory');
-const { fetchPrices } = require('./scryfall');
+const { fetchPrices, fetchCardInfo } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
 
-let store, win, log, updater, snapshots, ordersCache = [], lastReconcile = null;
+let store, sales, win, log, updater, snapshots, ordersCache = [], lastReconcile = null;
 
 // Saves an automatic snapshot: kind 'import' right after each CSV upload, kind 'restore' just before a restore
 // (if that one cannot be saved, the restore is stopped and the error reaches the UI).
@@ -84,6 +85,7 @@ process.on('unhandledRejection', (err) => { log?.error('process', err instanceof
 
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
+  sales = new SalesStore(app.getPath('userData'));
   log = new Logger({
     dir: path.join(app.getPath('userData'), 'logs'),
     meta: () => ({
@@ -212,7 +214,8 @@ app.whenReady().then(() => {
     // Scryfall updates prices once a day, so cards priced in the last 12 hours are skipped:
     // fewer requests, and a second click doesn't hammer the API.
     const fresh = Date.now() - 12 * 60 * 60 * 1000;
-    const stale = store.data.cards.filter((c) => !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh));
+    // Cards from before the showcase/borderless indicator have no `treatment` yet, so they are read once more too.
+    const stale = store.data.cards.filter((c) => !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh) || (c.scryfallId && !Array.isArray(c.treatment)));
     log.info('prices', `refresh started: ${stale.length} of ${store.data.cards.length} row(s) need prices`);
     const prices = await fetchPrices(stale.map((c) => c.scryfallId), {
       fetchImpl: loggedFetch,
@@ -223,7 +226,7 @@ app.whenReady().then(() => {
     const now = new Date().toISOString();
     for (const c of stale) {
       const p = prices[c.scryfallId];
-      if (p) { c.price = p[c.finish] ?? p.normal ?? null; c.priceUpdated = now; }
+      if (p) { c.price = p[c.finish] ?? p.normal ?? null; c.priceUpdated = now; c.treatment = p.treatment; }
     }
     store.save();
     log.info('prices', `refresh done: ${Object.keys(prices).length} cards priced`);
@@ -273,6 +276,50 @@ app.whenReady().then(() => {
     log.info('orders', `applied ${orders.length} order(s) to inventory, ${unmatched.length} item(s) not matched`);
     for (const u of unmatched) log.warn('orders', `no stock for ${u.name} (${u.setCode} ${u.number}) x${u.missing} in order ${u.order}`);
     return { applied: orders.length, unmatched, cards: store.data.cards };
+  });
+
+  // ---- sales history (Sales tab). Order details are fetched once and kept; later syncs only fetch new orders,
+  // refresh statuses (refunds) from the order list, and re-read payouts.
+  let salesSyncing = false;
+  handle('sales:summary', (_e, range) => summarizeSales(sales.data, { range }));
+  handle('sales:export', (_e, range) => saveCsv(`mana-pool-sales-${range}-${new Date().toISOString().slice(0, 10)}.csv`, salesCsv(sales.data, { range })));
+  handle('sales:sync', async () => {
+    if (salesSyncing) throw new Error('A sales sync is already running.');
+    salesSyncing = true;
+    const progress = (step) => { if (win && !win.isDestroyed()) win.webContents.send('sales:progress', { step }); };
+    try {
+      const creds = { ...getCreds(), fetchImpl: loggedFetch };
+      progress('Listing your Mana Pool orders…');
+      const summaries = await listOrderSummaries(creds);
+      const known = sales.data.orders;
+      let statusChanges = 0;
+      for (const o of summaries) {
+        const k = known[String(o.id)], st = o.latest_fulfillment_status || 'needs shipping';
+        if (k && k.status !== st) { k.status = st; statusChanges++; }
+      }
+      const fresh = summaries.map((o) => String(o.id)).filter((id) => !known[id]);
+      for (let i = 0; i < fresh.length; i += 40) { // saved every 40 orders, so an interrupted first sync keeps its progress
+        const details = await fetchOrderDetails({ ...creds, ids: fresh.slice(i, i + 40), onEach: (n) => progress(`Reading new orders… ${(i + n).toLocaleString()} of ${fresh.length.toLocaleString()}`) });
+        for (const d of details) if (d) { const n = normalizeSale(d); known[n.id] = n; }
+        sales.save();
+      }
+      progress('Reading payouts…');
+      sales.data.payouts = await fetchPayouts(creds);
+      const need = new Set();
+      for (const o of Object.values(known)) for (const it of o.items) if (it.scryfallId && !Array.isArray((sales.data.cardInfo[it.scryfallId] || {}).treatment)) need.add(it.scryfallId);
+      if (need.size) {
+        const info = await fetchCardInfo([...need], {
+          fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}`,
+          onProgress: (done, total) => progress(`Looking up card types and colors on Scryfall… ${done.toLocaleString()} of ${total.toLocaleString()}`),
+          onRetry: ({ status, attempt, delayMs }) => log.warn('sales', `Scryfall HTTP ${status}, retry ${attempt} in ${delayMs} ms`),
+        });
+        Object.assign(sales.data.cardInfo, info);
+      }
+      sales.data.syncedAt = new Date().toISOString();
+      sales.save();
+      log.info('sales', `sync: ${summaries.length} orders listed, ${fresh.length} new, ${statusChanges} status change(s), ${sales.data.payouts.length} payouts, ${need.size} card(s) looked up`);
+      return { newOrders: fresh.length, statusChanges, totalOrders: Object.keys(known).length };
+    } finally { salesSyncing = false; }
   });
 
   // ---- reconcile with Mana Pool (read only on both sides)

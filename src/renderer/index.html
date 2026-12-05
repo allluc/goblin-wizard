@@ -12,6 +12,7 @@
   <nav>
     <button data-tab="collection" class="active">Inventory</button>
     <button data-tab="orders">Orders <span id="order-badge" class="badge" hidden></span></button>
+    <button data-tab="sales">Sales</button>
     <button data-tab="reconcile">Reconcile</button>
     <button data-tab="snapshots">Snapshots</button>
     <button data-tab="settings">Settings</button>
@@ -144,6 +145,54 @@
       <div id="snap-changes"></div>
     </div>
   </section>
+</main>
+
+<!-- ============ SALES ============ -->
+<main id="sales" class="tab">
+  <div class="sales-bar">
+    <div class="seg" id="sales-range" role="group" aria-label="Date range">
+      <button type="button" data-range="7d">7 days</button><button type="button" data-range="30d" class="on">30 days</button><button type="button" data-range="90d">90 days</button><button type="button" data-range="12m">12 months</button><button type="button" data-range="all">All time</button>
+    </div>
+    <div class="seg" id="sales-metric" role="group" aria-label="Measure breakdowns by">
+      <button type="button" data-metric="revenue" class="on">Sales $</button><button type="button" data-metric="cards">Cards sold</button>
+    </div>
+    <span class="spacer"></span>
+    <span id="sales-synced" class="muted small"></span>
+    <button id="sales-export" class="btn" type="button">Export CSV</button>
+    <button id="sales-sync" class="btn primary" type="button">Sync sales from Mana Pool</button>
+  </div>
+  <p id="sales-progress" class="muted small sales-progress" role="status"></p>
+  <div id="sales-empty" class="empty"><div class="empty-art">📈</div><h2>No sales yet</h2><p>Sync your Mana Pool orders and payouts to see what sells, what you earn and where your cards go. The first sync reads every order once, so it can take a few minutes. Only the state and country each order ships to are kept, never names or addresses.</p></div>
+  <div id="sales-body" hidden>
+    <div class="stats sales-kpis" id="sales-kpis"></div>
+    <section class="panel sales-card">
+      <div class="panel-head"><h3 id="sales-time-title">Sales over time</h3><span class="spacer"></span><span id="sales-time-note" class="muted small"></span></div>
+      <div id="sales-time" class="chart"></div>
+    </section>
+    <div class="sales-row">
+      <section class="panel sales-card">
+        <div class="panel-head"><h3>Where your cards ship</h3><span class="spacer"></span><span id="sales-map-note" class="muted small"></span></div>
+        <div id="sales-map" class="chart"></div>
+        <div id="sales-map-legend" class="map-legend"></div>
+      </section>
+      <section class="panel sales-card">
+        <div class="panel-head"><h3>Top states</h3></div>
+        <div id="sales-states"></div>
+      </section>
+    </div>
+    <div class="sales-grid" id="sales-breakdowns"></div>
+    <div class="sales-row even">
+      <section class="panel sales-card">
+        <div class="panel-head"><h3>Top cards</h3><span class="spacer"></span><span class="muted small">by sales $</span></div>
+        <div class="table-wrap sales-table" id="sales-top"></div>
+      </section>
+      <section class="panel sales-card">
+        <div class="panel-head"><h3>Payouts</h3><span class="spacer"></span><span id="sales-payout-note" class="muted small"></span></div>
+        <div class="table-wrap sales-table" id="sales-payouts"></div>
+      </section>
+    </div>
+  </div>
+  <div id="viz-tip" class="viz-tip" role="tooltip" hidden></div>
 </main>
 
 <!-- ============ RECONCILE ============ -->
