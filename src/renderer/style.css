@@ -25,7 +25,7 @@ nav button.active { color:var(--acc); border-bottom-color:var(--acc); }
 .badge.err { background:var(--bad); color:#fff; }
 
 /* controls */
-.btn, select, input[type=search], input[type=text], input[type=email], input[type=password], input[type=date], input[type=number] {
+.btn, select, input[type=search], input[type=text], input[type=email], input[type=password], input[type=date], input[type=number], textarea {
   font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 11px; }
 .btn { cursor:pointer; font-weight:600; transition:.12s; }
 .btn:hover { border-color:var(--acc); }
@@ -159,6 +159,38 @@ tr.picked td { background:var(--acc-soft); }
 #movemodal input, #locmodal input { width:100%; }
 #locmodal { max-width:420px; }
 #movemodal::backdrop, #locmodal::backdrop { background:rgba(0,0,0,.55); }
+
+/* invoices */
+#invoices.active { display:grid; grid-template-columns:minmax(260px, 320px) 1fr; gap:16px; padding:16px 20px; align-items:start; }
+#invoices .panel { margin:0; }
+.inv-item .what b { color:var(--fg); font-weight:600; }
+.inv-rule { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:12px 0 4px; padding:10px 12px; background:var(--panel2); border-radius:10px; }
+.inv-rule input { width:72px; } .inv-rule select { width:auto; }
+.inv-hint { margin:6px 0 10px; }
+.inv-table { max-height:calc(100vh - 470px); min-height:120px; box-shadow:none; border:1px solid var(--line); }
+.inv-table th, .inv-table td { padding:6px 10px; }
+#inv-lines input { width:86px; text-align:right; font-variant-numeric:tabular-nums; }
+#inv-lines input.qty { width:58px; }
+#inv-lines input.set { border-color:var(--acc); } #inv-lines input.bad { border-color:var(--bad); }
+.inv-table p.pad { padding:12px; margin:0; }
+#inv-lines td.num, #inv-lines th.num, .inv-tax td.num { text-align:right; font-variant-numeric:tabular-nums; }
+#inv-lines .warn-text { color:var(--warn); font-size:11.5px; display:block; }
+#inv-lines tr.missing td { background:color-mix(in srgb, var(--warn) 8%, transparent); }
+#inv-lines .x, #inv-lines .reset { background:none; border:0; color:var(--mute); cursor:pointer; font:inherit; padding:2px 4px; }
+#inv-lines .x:hover { color:var(--bad); } #inv-lines .reset:hover { color:var(--fg); }
+#inv-lines .dot-set { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--acc); margin-left:4px; vertical-align:1px; }
+.inv-bottom { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,360px); gap:20px; margin-top:12px; align-items:start; }
+.inv-details .field { margin:8px 0; } .inv-details textarea, .field textarea { display:block; width:100%; margin-top:6px; font:inherit; font-weight:400; resize:vertical; }
+.inv-details select { display:block; margin-top:6px; font-weight:400; }
+.inv-totals { background:var(--panel2); border-radius:12px; padding:12px 14px; }
+.inv-totals .r { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:3px 0; font-variant-numeric:tabular-nums; }
+.inv-totals .r.muted { color:var(--mute); font-size:13px; }
+.inv-totals .grand { border-top:1px solid var(--line); margin-top:6px; padding-top:8px; font-size:20px; font-weight:700; }
+.inv-totals .disc { display:flex; gap:6px; align-items:center; } .inv-totals .disc input { width:70px; text-align:right; } .inv-totals .disc select { width:auto; }
+.inv-totals .sep { border-top:1px dashed var(--line); margin:8px 0 4px; }
+.field-row { display:flex; gap:12px; } .field-row .field { flex:1; }
+.invpick-list { list-style:none; margin:10px 0 16px; padding:0; display:flex; flex-direction:column; gap:6px; }
+.invpick-list label { display:flex; gap:8px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
 
 /* sales */
 #sales.active { display:block; padding:16px 20px 32px; max-width:1500px; margin:0 auto; }

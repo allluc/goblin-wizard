@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const KEEP = { import: 5, restore: 1, edit: 5 };
+const KEEP = { import: 5, restore: 1, edit: 5, invoice: 10 };
 
 function writeAtomic(file, data) {
   const tmp = file + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
@@ -62,7 +62,7 @@ class Snapshots {
 
   // Writes the snapshot file before touching the index, so a crash never leaves an index entry without its data.
   create({ cards, appliedOrders = [] }, { label = '', kind = 'manual' } = {}) {
-    if (!['manual', 'import', 'restore', 'edit'].includes(kind)) throw new Error('Unknown snapshot kind: ' + kind);
+    if (!['manual', 'import', 'restore', 'edit', 'invoice'].includes(kind)) throw new Error('Unknown snapshot kind: ' + kind);
     const at = this.now();
     const id = at.toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomBytes(3).toString('hex');
     const meta = { id, createdAt: at.toISOString(), kind, label: String(label).trim().slice(0, 100) || 'Manual snapshot', ...summarize(cards) };

@@ -19,6 +19,11 @@ const TREAT = { showcase: 'Showcase', extendedart: 'Extended art', borderless: '
 const finishPill = (f, treatment) => (f === 'normal' ? '' : `<span class="pill ${esc(f)}">${esc(f.toUpperCase())}</span>`) +
   (Array.isArray(treatment) ? treatment.filter((t) => TREAT[t]).map((t) => ` <span class="pill treat ${t}" title="${TREAT[t]}">${TREAT[t].toUpperCase()}</span>`).join('') : '');
 
+// Segmented buttons: marks the clicked one and passes its data-<attr> to fn.
+const segPick = (sel, attr, fn) => $(sel).addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  $(sel).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); fn(b.dataset[attr]);
+});
 // ---------- feedback
 function toast(msg, type = '', action) {
   const t = document.createElement('div'); t.className = 'toast ' + type; t.textContent = msg;
@@ -498,7 +503,7 @@ function renderSnapSide() {
   $('#snap-side-note').textContent = l ? `Last saved ${ago(l.createdAt)} · ${snaps.length} kept` : 'None yet. One is saved after each upload.';
 }
 function renderSnapList() {
-  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['edit', 'Before location merges (last 5 kept)'], ['restore', 'Before the last restore']];
+  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['edit', 'Before location merges (last 5 kept)'], ['invoice', 'Before finishing or voiding an invoice (last 10 kept)'], ['restore', 'Before the last restore']];
   const html = groups.map(([kind, title]) => {
     const items = snaps.filter((x) => x.kind === kind);
     return items.length ? `<li class="snap-head"><h5>${title}</h5></li>` + items.map((x) => `<li class="snap-item ${x.id === snapSel ? 'active' : ''}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-pressed="${x.id === snapSel}">
@@ -573,6 +578,225 @@ document.querySelector('nav button[data-tab="snapshots"]').addEventListener('cli
   await loadSnapshots();
   if (snapSel && snaps.some((x) => x.id === snapSel)) selectSnapshot(snapSel);
 }));
+
+// ---------- invoices (Invoices tab). Prices typed here are what the buyer pays, sales tax included.
+let invList = [], invCur = null, invSaveTimer = 0, invSaving = null;
+const c$ = (c) => (c == null ? '—' : money(c / 100));
+const plainCents = (c) => (c == null ? '' : (c / 100).toFixed(2));
+const invDraft = () => invCur && invCur.invoice.status === 'draft';
+const invRate = () => (invCur.invoice.status === 'draft' ? invCur.settings.taxRate : invCur.invoice.taxRate);
+const invTotals = () => (invDraft() ? InvoiceMath.compute(invCur.invoice, invCur.settings.taxRate) : invCur.invoice.totals);
+const invWhen = (i) => when(i.finalizedAt || i.createdAt);
+
+async function loadInvoices() { invList = await window.api.listInvoices(); renderInvList(); }
+function renderInvList() {
+  const groups = [['draft', 'Drafts'], ['final', 'Finished'], ['void', 'Voided']];
+  const sel = invCur && invCur.invoice.id;
+  $('#inv-list').innerHTML = groups.map(([st, title]) => {
+    const items = invList.filter((i) => i.status === st);
+    return items.length ? `<li class="snap-head"><h5>${title}</h5></li>` + items.map((i) => `<li class="snap-item inv-item ${i.id === sel ? 'active' : ''}" data-id="${esc(i.id)}" tabindex="0" role="button">
+      <span class="when">${esc(i.number || 'Draft')}${i.buyer ? ' · ' + esc(i.buyer) : ''}</span><span class="muted small">${c$(i.total)}</span>
+      <span class="what">${esc(invWhen(i))} · ${i.lines} card line${i.lines === 1 ? '' : 's'}</span></li>`).join('') : '';
+  }).join('') || '<li class="muted small">No invoices yet.</li>';
+}
+$('#inv-list').addEventListener('click', (e) => { const li = e.target.closest('.inv-item'); if (li) guarded(() => openInvoice(li.dataset.id)); });
+$('#inv-list').addEventListener('keydown', (e) => { const li = e.target.closest('.inv-item'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); guarded(() => openInvoice(li.dataset.id)); } });
+
+async function openInvoice(id) { await flushInvoiceSave(); invCur = await window.api.getInvoice(id); showInvoice(); renderInvList(); }
+function showInvoice() {
+  const inv = invCur.invoice, draft = invDraft();
+  $('#inv-empty').hidden = true; $('#inv-tax').hidden = true; $('#inv-edit').hidden = false;
+  $('#inv-title').textContent = inv.number || 'Draft invoice';
+  $('#inv-status').textContent = { draft: 'Draft', final: 'Finished', void: 'Voided' }[inv.status];
+  $('#inv-status').className = 'pill ' + (inv.status === 'final' ? 'good' : inv.status === 'void' ? 'bad' : '');
+  $('#inv-sub').textContent = draft ? `Started ${when(inv.createdAt)}. Finishing it takes the cards out of your inventory (a snapshot is saved first).`
+    : inv.status === 'final' ? `Finished ${when(inv.finalizedAt)}. Its cards were taken out of your inventory. Void it to put them back.`
+      : `Voided ${when(inv.voidedAt)}. Its cards were put back in your inventory.`;
+  for (const [id, show] of [['#inv-delete', inv.status !== 'final'], ['#inv-void', inv.status === 'final'], ['#inv-finish', draft], ['#inv-save-pdf', !draft]]) $(id).hidden = !show;
+  $('#inv-rule').hidden = !draft;
+  $('#inv-pct').value = inv.rule.pct; $('#inv-step').value = String(inv.rule.step); $('#inv-min').value = plainCents(inv.rule.min);
+  $('#inv-tax-name').textContent = draft ? invCur.settings.taxLabel : inv.taxLabel;
+  $('#inv-buyer').value = inv.buyer.name; $('#inv-contact').value = inv.buyer.contact; $('#inv-payment').value = inv.payment; $('#inv-note').value = inv.note;
+  for (const id of ['#inv-buyer', '#inv-contact', '#inv-payment', '#inv-note']) $(id).disabled = !draft;
+  renderInvLines(); renderInvTotals(true);
+}
+function renderInvLines() {
+  const inv = invCur.invoice, draft = invDraft();
+  $('#inv-lines').innerHTML = `<thead><tr><th>Card</th><th>Set</th><th>Cond.</th><th>From</th><th class="num">Qty</th><th class="num">Market</th><th class="num">Your price</th><th class="num">Before tax</th><th class="num">vs market</th><th></th></tr></thead><tbody>${
+    inv.lines.map((l) => `<tr data-line="${esc(l.lineId)}"><td class="name">${esc(l.name)} ${finishPill(l.finish, l.treatment)}</td><td>${esc(String(l.setCode).toUpperCase())} ${esc(l.number)}</td>
+      <td>${condPill(l.condition)}</td><td><span class="loc-chip">${esc(l.binder)}</span></td>
+      <td class="num">${draft ? `<input class="qty" type="number" min="1" step="1" value="${l.qty}" aria-label="Quantity"><span class="warn-text stock"></span>` : l.qty}</td>
+      <td class="num">${c$(l.marketCents)}</td>
+      <td class="num">${draft ? `<input class="price ${l.priceCents != null ? 'set' : ''}" type="text" inputmode="decimal" value="${plainCents(l.priceCents)}" aria-label="Your price, tax included"><button class="reset" type="button" title="Go back to the rule's price" ${l.priceCents == null ? 'hidden' : ''}>↺</button>` : '<span class="unit"></span>'}</td>
+      <td class="num pre"></td><td class="num vs muted"></td><td>${draft ? '<button class="x" type="button" title="Take this card off the invoice" aria-label="Remove">✕</button>' : ''}</td></tr>`).join('')
+  }</tbody>`;
+}
+function renderInvTotals(rebuild) {
+  const t = invTotals(), draft = invDraft(), inv = invCur.invoice;
+  const byLine = new Map(t.lines.map((l) => [l.lineId, l]));
+  for (const tr of document.querySelectorAll('#inv-lines tbody tr')) {
+    const l = inv.lines.find((x) => x.lineId === tr.dataset.line), m = byLine.get(tr.dataset.line);
+    if (!l || !m) continue;
+    tr.classList.toggle('missing', m.missing);
+    const price = tr.querySelector('input.price');
+    if (price) price.placeholder = m.missing ? 'Type a price' : (InvoiceMath.rulePrice(l.marketCents, inv.rule) / 100).toFixed(2);
+    const unit = tr.querySelector('.unit'); if (unit) unit.textContent = c$(m.unit);
+    tr.querySelector('.pre').textContent = m.missing ? '—' : c$(m.preEach) + (m.qty > 1 ? ` ×${m.qty}` : '');
+    tr.querySelector('.vs').textContent = m.missing || !l.marketCents ? '—' : Math.round((m.preEach / l.marketCents) * 100) + '%';
+    const stock = tr.querySelector('.stock');
+    if (stock) { const have = invCur.stock[l.lineId]; stock.textContent = have == null ? 'not in inventory' : m.qty > have ? `only ${have} in stock` : ''; }
+  }
+  if (rebuild) {
+    $('#inv-totals').innerHTML = `<div class="r"><span>Cards</span><span id="it-cards"></span></div>
+      <div class="r"><span>Your prices</span><span id="it-gross"></span></div>
+      <div class="r"><span class="disc">Discount ${draft ? `<input id="it-disc" type="text" inputmode="decimal" aria-label="Discount"><select id="it-disc-type" aria-label="Discount type"><option value="percent">%</option><option value="amount">$</option></select>` : ''}</span><span id="it-disc-v"></span></div>
+      <div class="r grand"><span>Buyer pays</span><span id="it-total"></span></div>
+      <div class="sep"></div>
+      <div class="r muted"><span>Before tax</span><span id="it-sub"></span></div>
+      <div class="r muted"><span id="it-tax-l"></span><span id="it-tax"></span></div>
+      <div class="r muted small" id="it-missing"></div>`;
+    if (draft) { $('#it-disc').value = inv.discount.value || ''; $('#it-disc-type').value = inv.discount.type; }
+  }
+  $('#it-cards').textContent = t.cards; $('#it-gross').textContent = c$(t.gross);
+  $('#it-disc-v').textContent = t.discount ? '−' + c$(t.discount) : '—';
+  $('#it-total').textContent = c$(t.total); $('#it-sub').textContent = c$(t.subtotal);
+  $('#it-tax-l').textContent = `${draft ? invCur.settings.taxLabel : inv.taxLabel} (${invRate()}%)`; $('#it-tax').textContent = c$(t.tax);
+  $('#it-missing').textContent = t.missing ? `${t.missing} card${t.missing === 1 ? ' needs' : 's need'} a price (no market price to start from).` : '';
+  $('#inv-finish').disabled = !inv.lines.length || t.missing > 0;
+}
+
+// Edits update the totals at once and save shortly after typing stops.
+function invEdited() {
+  renderInvTotals(false);
+  clearTimeout(invSaveTimer); invSaveTimer = setTimeout(() => { flushInvoiceSave(); }, 350);
+}
+async function flushInvoiceSave() {
+  clearTimeout(invSaveTimer);
+  if (!invDraft()) return;
+  const inv = invCur.invoice;
+  invSaving = window.api.saveInvoice(inv.id, { buyer: inv.buyer, payment: inv.payment, note: inv.note, rule: inv.rule, discount: inv.discount, lines: inv.lines.map(({ lineId, qty, priceCents }) => ({ lineId, qty, priceCents })) });
+  try { const r = await invSaving; invCur.stock = r.stock; const li = invList.find((x) => x.id === inv.id); if (li) { li.total = InvoiceMath.compute(inv, invCur.settings.taxRate).total; li.lines = inv.lines.length; li.buyer = inv.buyer.name; renderInvList(); } }
+  finally { invSaving = null; }
+}
+$('#inv-lines').addEventListener('input', (e) => {
+  if (!invDraft()) return;
+  const tr = e.target.closest('tr[data-line]'), l = tr && invCur.invoice.lines.find((x) => x.lineId === tr.dataset.line);
+  if (!l) return;
+  if (e.target.classList.contains('qty')) l.qty = Math.max(1, Math.floor(+e.target.value || 1));
+  if (e.target.classList.contains('price')) {
+    const v = e.target.value.trim(), c = v === '' ? null : InvoiceMath.toCents(v);
+    e.target.classList.toggle('bad', v !== '' && c == null);
+    if (v !== '' && c == null) return;
+    l.priceCents = c; e.target.classList.toggle('set', c != null); tr.querySelector('.reset').hidden = c == null;
+  }
+  invEdited();
+});
+$('#inv-lines').addEventListener('click', (e) => {
+  if (!invDraft()) return;
+  const tr = e.target.closest('tr[data-line]'); if (!tr) return;
+  const inv = invCur.invoice, l = inv.lines.find((x) => x.lineId === tr.dataset.line);
+  if (e.target.closest('.x')) { inv.lines = inv.lines.filter((x) => x !== l); tr.remove(); invEdited(); }
+  if (e.target.closest('.reset')) { l.priceCents = null; const i = tr.querySelector('input.price'); i.value = ''; i.classList.remove('set'); e.target.closest('.reset').hidden = true; invEdited(); }
+});
+const ruleFrom = () => ({ pct: Math.max(1, +$('#inv-pct').value || 100), step: +$('#inv-step').value, min: InvoiceMath.toCents($('#inv-min').value || 0) || 0 });
+for (const id of ['#inv-pct', '#inv-step', '#inv-min']) $(id).addEventListener('input', () => { if (invDraft()) { invCur.invoice.rule = ruleFrom(); invEdited(); } });
+$('#inv-reset-all').onclick = () => { if (!invDraft()) return; invCur.invoice.lines.forEach((l) => { l.priceCents = null; }); renderInvLines(); invEdited(); };
+$('#inv-totals').addEventListener('input', () => {
+  if (!invDraft()) return;
+  invCur.invoice.discount = { type: $('#it-disc-type').value, value: Math.max(0, +String($('#it-disc').value).replace(/[$,%\s]/g, '') || 0) };
+  invEdited();
+});
+$('#inv-buyer').addEventListener('input', (e) => { invCur.invoice.buyer.name = e.target.value; invEdited(); });
+$('#inv-contact').addEventListener('input', (e) => { invCur.invoice.buyer.contact = e.target.value; invEdited(); });
+$('#inv-payment').addEventListener('input', (e) => { invCur.invoice.payment = e.target.value; invEdited(); });
+$('#inv-note').addEventListener('input', (e) => { invCur.invoice.note = e.target.value; invEdited(); });
+
+$('#inv-finish').onclick = () => guarded(async () => {
+  await flushInvoiceSave();
+  const t = invTotals();
+  if (!confirm(`Finish this invoice?\n\nBuyer pays ${c$(t.total)} (${c$(t.subtotal)} + ${c$(t.tax)} tax) for ${t.cards} card${t.cards === 1 ? '' : 's'}.\nThose cards come out of your inventory. A snapshot is saved first, and you can void the invoice later to put them back.`)) return;
+  const r = await window.api.finalizeInvoice(invCur.invoice.id);
+  setCards(r.cards); invCur = r; showInvoice(); await loadInvoices();
+  toast(`${r.invoice.number} finished. ${t.cards} card${t.cards === 1 ? '' : 's'} taken out of your inventory.`, 'good', { label: 'Save PDF', fn: () => $('#inv-save-pdf').click() });
+});
+$('#inv-void').onclick = () => guarded(async () => {
+  const i = invCur.invoice;
+  if (!confirm(`Void ${i.number}? Its ${i.totals.cards} card${i.totals.cards === 1 ? '' : 's'} go back into your inventory and it leaves the sales tax summary. This cannot be undone, but a snapshot is saved first.`)) return;
+  const r = await window.api.voidInvoice(i.id);
+  setCards(r.cards); invCur = r; showInvoice(); await loadInvoices();
+  toast(`${i.number} voided. ${r.restored} card${r.restored === 1 ? '' : 's'} put back.`, 'good');
+});
+$('#inv-delete').onclick = () => guarded(async () => {
+  if (!confirm('Delete this draft? Your inventory is not changed.')) return;
+  clearTimeout(invSaveTimer);
+  await window.api.deleteInvoice(invCur.invoice.id); invCur = null;
+  $('#inv-edit').hidden = true; $('#inv-empty').hidden = false; await loadInvoices();
+});
+$('#inv-preview').onclick = () => guarded(async () => { await flushInvoiceSave(); await window.api.previewInvoicePdf(invCur.invoice.id); });
+$('#inv-save-pdf').onclick = () => guarded(async () => { const p = await window.api.saveInvoicePdf(invCur.invoice.id); if (p) toast('Saved ' + p, 'good', { label: 'Show file', fn: () => window.api.showFile(p) }); });
+$('#inv-refresh').onclick = () => guarded(async () => {
+  await flushInvoiceSave();
+  $('#inv-refresh').disabled = true;
+  try { const r = await window.api.refreshInvoiceMarket(invCur.invoice.id); setCards(r.cards); invCur = r; showInvoice(); toast(`Market prices updated for ${r.updated} card${r.updated === 1 ? '' : 's'}.`, 'good'); }
+  finally { $('#inv-refresh').disabled = false; }
+});
+
+// Sales tax summary
+let taxPeriod = 'month';
+async function showTaxSummary() {
+  await flushInvoiceSave();
+  $('#inv-empty').hidden = true; $('#inv-edit').hidden = true; $('#inv-tax').hidden = false;
+  const rows = await window.api.taxSummary(taxPeriod);
+  const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
+  $('#inv-tax-table').innerHTML = rows.length ? `<table><thead><tr><th>${taxPeriod === 'quarter' ? 'Quarter' : 'Month'}</th><th class="num">Invoices</th><th class="num">Cards</th><th class="num">Collected</th><th class="num">Sales before tax</th><th class="num">Tax collected</th></tr></thead><tbody>${
+    rows.map((r) => `<tr><td>${esc(r.period)}</td><td class="num">${r.invoices}</td><td class="num">${r.cards}</td><td class="num">${c$(r.collected)}</td><td class="num">${c$(r.taxable)}</td><td class="num">${c$(r.tax)}</td></tr>`).join('')
+  }<tr><td><b>All</b></td><td class="num"><b>${sum('invoices')}</b></td><td class="num"><b>${sum('cards')}</b></td><td class="num"><b>${c$(sum('collected'))}</b></td><td class="num"><b>${c$(sum('taxable'))}</b></td><td class="num"><b>${c$(sum('tax'))}</b></td></tr></tbody></table>`
+    : '<p class="muted small pad">No finished invoices yet.</p>';
+}
+$('#inv-tax-open').onclick = () => guarded(showTaxSummary);
+segPick('#inv-tax-period', 'period', (p) => { taxPeriod = p; guarded(showTaxSummary); });
+$('#inv-tax-export').onclick = () => guarded(async () => { const p = await window.api.exportTaxSummary(taxPeriod); if (p) toast('Saved ' + p, 'good'); });
+
+// Create invoice from the inventory selection: a new draft, or add to an open draft.
+function pickInvoice(drafts, n) {
+  return new Promise((resolve) => {
+    const dlg = $('#invpick');
+    $('#invpick-sub').textContent = `${n} selected row${n === 1 ? '' : 's'}. Start a new invoice, or add them to a draft.`;
+    $('#invpick-list').innerHTML = `<li><label><input type="radio" name="invpick" value="new" checked> New invoice</label></li>` +
+      drafts.map((d) => `<li><label><input type="radio" name="invpick" value="${esc(d.id)}"> Draft from ${esc(invWhen(d))}${d.buyer ? ' · ' + esc(d.buyer) : ''} · ${d.lines} card line${d.lines === 1 ? '' : 's'}</label></li>`).join('');
+    const done = (v) => { dlg.close(); resolve(v); };
+    $('#invpick-ok').onclick = () => done(dlg.querySelector('input[name=invpick]:checked').value);
+    $('#invpick-cancel').onclick = () => done(null);
+    dlg.onclose = () => resolve(null);
+    dlg.showModal();
+  });
+}
+$('#bulk-invoice').onclick = () => guarded(async () => {
+  const ids = [...invSel];
+  const drafts = (await window.api.listInvoices()).filter((i) => i.status === 'draft');
+  const target = drafts.length ? await pickInvoice(drafts, ids.length) : 'new';
+  if (!target) return;
+  await flushInvoiceSave();
+  const r = target === 'new' ? await window.api.createInvoice(ids) : await window.api.addToInvoice(target, ids);
+  invSel.clear(); render();
+  invCur = r; showTab('invoices');
+  if (r.added === 0) toast('Those cards are already on that invoice.');
+});
+document.querySelector('nav button[data-tab="invoices"]').addEventListener('click', () => guarded(async () => {
+  await loadInvoices();
+  if (invCur && invList.some((i) => i.id === invCur.invoice.id)) { invCur = await window.api.getInvoice(invCur.invoice.id); showInvoice(); renderInvList(); }
+}));
+
+// Invoice settings (Settings tab)
+async function loadInvoiceSettings() {
+  const s = await window.api.invoiceSettings();
+  $('#is-name').value = s.sellerName; $('#is-contact').value = s.sellerContact; $('#is-rate').value = s.taxRate; $('#is-label').value = s.taxLabel; $('#is-footer').value = s.footer;
+}
+$('#is-save').onclick = () => guarded(async () => {
+  const s = await window.api.setInvoiceSettings({ sellerName: $('#is-name').value, sellerContact: $('#is-contact').value, taxRate: String($('#is-rate').value).replace('%', ''), taxLabel: $('#is-label').value, footer: $('#is-footer').value });
+  if (invCur) invCur.settings = s;
+  toast('Invoice settings saved', 'good');
+});
 
 // ---------- sales (Sales tab)
 let salesRange = '30d', salesMetric = 'revenue', salesData = null;
@@ -707,10 +931,7 @@ function renderSales() {
   document.querySelectorAll('#sales .fill[data-w]').forEach((el) => { el.style.width = el.dataset.w + '%'; });
 }
 async function loadSales() { salesData = await window.api.salesSummary(salesRange); renderSales(); }
-const segPick = (sel, attr, fn) => $(sel).addEventListener('click', (e) => {
-  const b = e.target.closest('button'); if (!b) return;
-  $(sel).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); fn(b.dataset[attr]);
-});
+
 segPick('#sales-range', 'range', (r) => { salesRange = r; guarded(loadSales); });
 segPick('#sales-metric', 'metric', (m) => { salesMetric = m; renderSales(); });
 window.api.onSalesProgress((p) => { $('#sales-progress').textContent = p.step; });
@@ -860,4 +1081,4 @@ $('#save-settings').onclick = () => guarded(async () => {
 $('#test-settings').onclick = () => guarded(async () => { await window.api.testSettings(); toast('Connected to Mana Pool', 'good'); });
 $('#clear-token').onclick = () => guarded(async () => { await window.api.clearToken(); toast('Token removed'); loadSettings(); });
 
-(async () => { setCards(await window.api.listCards()); loadSettings(); refreshLogBadge(); loadSnapshots(); renderUpdate(await window.api.updateState()); })();
+(async () => { setCards(await window.api.listCards()); loadSettings(); loadInvoiceSettings(); refreshLogBadge(); loadSnapshots(); renderUpdate(await window.api.updateState()); })();

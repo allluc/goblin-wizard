@@ -3,18 +3,21 @@ const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell, clipboard } = r
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { Logger } = require('./logger');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey } = require('./manabox');
 const { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection } = require('./manapool');
+const inv = require('./invoices');
+const InvoiceMath = require('../renderer/invoice-math');
 const { SalesStore, normalizeSale, summarize: summarizeSales, salesCsv } = require('./sales');
 const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards, renameLocations, mergesLocations } = require('./inventory');
 const { fetchPrices, fetchCardInfo } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
 
-let store, sales, win, log, updater, snapshots, ordersCache = [], lastReconcile = null;
+let store, sales, invoices, win, log, updater, snapshots, ordersCache = [], lastReconcile = null;
 
 // Saves an automatic snapshot: kind 'import' right after each CSV upload, kind 'restore' just before a restore
 // (if that one cannot be saved, the restore is stopped and the error reaches the UI).
@@ -86,6 +89,7 @@ process.on('unhandledRejection', (err) => { log?.error('process', err instanceof
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   sales = new SalesStore(app.getPath('userData'));
+  invoices = new inv.InvoiceStore(app.getPath('userData'));
   log = new Logger({
     dir: path.join(app.getPath('userData'), 'logs'),
     meta: () => ({
@@ -331,6 +335,104 @@ app.whenReady().then(() => {
       log.info('sales', `sync: ${summaries.length} orders listed, ${fresh.length} new, ${statusChanges} status change(s), ${sales.data.payouts.length} payouts, ${need.size} card(s) looked up`);
       return { newOrders: fresh.length, statusChanges, totalOrders: Object.keys(known).length };
     } finally { salesSyncing = false; }
+  });
+
+  // ---- invoices for in-person sales (Invoices tab)
+  const invSettings = () => inv.settingsOf(store.data.settings.invoice);
+  const stockFor = (i) => Object.fromEntries(i.lines.map((l) => { const r = store.data.cards.find((c) => c.id === l.cardId); return [l.lineId, r ? r.qty : null]; }));
+  const invView = (i) => ({ invoice: i, stock: stockFor(i), settings: invSettings() });
+  const cardsById = (ids) => { const want = new Set(ids); return store.data.cards.filter((c) => want.has(c.id) && c.qty > 0); };
+  handle('invoices:list', () => invoices.data.invoices.map((i) => ({
+    id: i.id, number: i.number, status: i.status, createdAt: i.createdAt, finalizedAt: i.finalizedAt || null, buyer: i.buyer.name,
+    lines: i.lines.length, total: i.totals ? i.totals.total : InvoiceMath.compute(i, invSettings().taxRate).total,
+  })).sort((a, b) => (b.finalizedAt || b.createdAt).localeCompare(a.finalizedAt || a.createdAt)));
+  handle('invoices:get', (_e, id) => invView(invoices.get(id)));
+  handle('invoices:create', (_e, cardIds) => {
+    const list = cardsById(cardIds || []);
+    if (!list.length) throw new Error('Select the cards to sell in the Inventory first.');
+    const d = inv.newDraft(list); invoices.data.invoices.push(d); invoices.save();
+    log.info('invoice', `draft created with ${list.length} card(s)`);
+    return invView(d);
+  });
+  handle('invoices:addCards', (_e, id, cardIds) => {
+    const d = invoices.get(id);
+    if (d.status !== 'draft') throw new Error('Cards can only be added to a draft.');
+    const added = inv.addCards(d, cardsById(cardIds || [])); invoices.save();
+    return { ...invView(d), added };
+  });
+  handle('invoices:save', (_e, id, changes) => { const d = inv.applyEdit(invoices.get(id), changes || {}); invoices.save(); return invView(d); });
+  handle('invoices:delete', (_e, id) => {
+    const d = invoices.get(id);
+    if (d.status === 'final') throw new Error('Void a finished invoice instead of deleting it, so its cards go back and your tax records stay right.');
+    invoices.data.invoices = invoices.data.invoices.filter((x) => x.id !== id); invoices.save();
+    return true;
+  });
+  handle('invoices:finalize', (_e, id) => {
+    const d = invoices.get(id);
+    const before = JSON.stringify(store.data.cards);
+    autoSnapshot('invoice', `Before finishing an invoice (${d.lines.length} card line${d.lines.length === 1 ? '' : 's'})`);
+    try { inv.finalize(invoices, d, store.data.cards, invSettings()); }
+    catch (err) { store.data.cards = JSON.parse(before); throw err; }
+    store.save(); invoices.save();
+    log.info('invoice', `${d.number} finished: ${d.totals.cards} card(s), total ${d.totals.total} cents incl. ${d.totals.tax} tax`);
+    return { ...invView(d), cards: store.data.cards };
+  });
+  handle('invoices:void', (_e, id) => {
+    const d = invoices.get(id);
+    autoSnapshot('invoice', `Before voiding ${d.number}`);
+    const n = inv.voidInvoice(d, store.data.cards);
+    store.save(); invoices.save();
+    log.info('invoice', `${d.number} voided, ${n} card(s) put back`);
+    return { ...invView(d), cards: store.data.cards, restored: n };
+  });
+  handle('invoices:refreshMarket', async (_e, id) => {
+    const d = invoices.get(id);
+    if (d.status !== 'draft') throw new Error('Only a draft’s market prices can be refreshed.');
+    const prices = await fetchPrices(d.lines.map((l) => l.scryfallId), { fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}` });
+    let n = 0;
+    for (const l of d.lines) {
+      const p = prices[l.scryfallId]; if (!p) continue;
+      const price = p[l.finish] ?? p.normal ?? null;
+      l.marketCents = price != null ? Math.round(price * 100) : null; n++;
+      const row = store.data.cards.find((c) => c.id === l.cardId);
+      if (row) { row.price = price; row.priceUpdated = new Date().toISOString(); }
+    }
+    invoices.save(); store.save();
+    return { ...invView(d), updated: n, cards: store.data.cards };
+  });
+  async function invoicePdf(i) {
+    const tmp = path.join(app.getPath('temp'), `gw-invoice-${crypto.randomBytes(6).toString('hex')}.html`);
+    fs.writeFileSync(tmp, inv.invoiceHtml(i, invSettings()));
+    const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true } });
+    try { await w.loadFile(tmp); return await w.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true }); }
+    finally { w.destroy(); fs.rm(tmp, () => {}); }
+  }
+  const pdfName = (i) => `${i.number || 'Draft invoice'}${i.buyer.name ? ' - ' + i.buyer.name.replace(/[\\/:*?"<>|]/g, '') : ''}.pdf`;
+  handle('invoices:previewPdf', async (_e, id) => {
+    const i = invoices.get(id), pdf = await invoicePdf(i);
+    const file = path.join(app.getPath('temp'), `${pdfName(i).replace(/\.pdf$/, '')} (preview ${Date.now()}).pdf`);
+    fs.writeFileSync(file, pdf); await shell.openPath(file);
+    return file;
+  });
+  handle('invoices:savePdf', async (_e, id) => {
+    const i = invoices.get(id);
+    const { filePath, canceled } = await dialog.showSaveDialog(win, { defaultPath: pdfName(i), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (canceled || !filePath) return null;
+    fs.writeFileSync(filePath, await invoicePdf(i));
+    log.info('invoice', `saved PDF of ${i.number || 'a draft'}`);
+    return filePath;
+  });
+  handle('invoices:showFile', (_e, file) => shell.showItemInFolder(file));
+  handle('invoices:taxSummary', (_e, period) => inv.taxSummary(invoices.data.invoices, period));
+  handle('invoices:exportTax', (_e, period) => saveCsv(`sales-tax-by-${period === 'quarter' ? 'quarter' : 'month'}-${new Date().toISOString().slice(0, 10)}.csv`, inv.taxCsv(inv.taxSummary(invoices.data.invoices, period))));
+  handle('invoices:settings', () => invSettings());
+  handle('invoices:setSettings', (_e, s = {}) => {
+    const rate = Number(s.taxRate);
+    if (!(rate >= 0 && rate <= 25)) throw new Error('Enter a sales tax rate between 0 and 25%.');
+    store.data.settings.invoice = { sellerName: String(s.sellerName || '').slice(0, 120), sellerContact: String(s.sellerContact || '').slice(0, 400),
+      taxRate: Math.round(rate * 1000) / 1000, taxLabel: String(s.taxLabel || 'Sales tax').slice(0, 60), footer: String(s.footer || '').slice(0, 200) };
+    store.save(); log.info('settings', `invoice settings saved (tax ${rate}%)`);
+    return invSettings();
   });
 
   // ---- reconcile with Mana Pool (read only on both sides)

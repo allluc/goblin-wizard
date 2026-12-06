@@ -12,6 +12,7 @@
   <nav>
     <button data-tab="collection" class="active">Inventory</button>
     <button data-tab="orders">Orders <span id="order-badge" class="badge" hidden></span></button>
+    <button data-tab="invoices">Invoices</button>
     <button data-tab="sales">Sales</button>
     <button data-tab="reconcile">Reconcile</button>
     <button data-tab="snapshots">Snapshots</button>
@@ -76,6 +77,7 @@
         <b id="bulk-count"></b>
         <a href="#" id="bulk-all"></a>
         <span class="grow"></span>
+        <button class="btn primary" id="bulk-invoice" title="Sell the selected cards in person: price them and make an invoice">Create invoice</button>
         <button class="btn" id="bulk-export">Export for ManaBox</button>
         <button class="btn" id="bulk-export-locs" title="One ManaBox CSV per location for the selected rows">Export by location</button>
         <button class="btn" id="bulk-move">Move to location…</button>
@@ -156,6 +158,61 @@
     </div>
   </section>
 </main>
+
+<!-- ============ INVOICES ============ -->
+<main id="invoices" class="tab">
+  <section class="panel inv-list-panel">
+    <div class="panel-head"><h3>Invoices</h3><span class="spacer"></span><button id="inv-tax-open" class="btn" type="button">Sales tax summary</button></div>
+    <p class="muted small">Select cards in the Inventory, then click <b>Create invoice</b>. Drafts save as you type, so you can price cards ahead of time.</p>
+    <ul id="inv-list" class="snap-list"></ul>
+  </section>
+  <section class="panel inv-main">
+    <div id="inv-empty" class="empty small-empty">Pick an invoice on the left, or select cards in the Inventory and click Create invoice.</div>
+    <div id="inv-edit" hidden>
+      <div class="panel-head"><h3 id="inv-title"></h3><span id="inv-status" class="pill"></span><span class="spacer"></span>
+        <button id="inv-delete" class="btn danger" type="button">Delete draft</button>
+        <button id="inv-void" class="btn warn" type="button">Void invoice</button>
+        <button id="inv-preview" class="btn" type="button">Preview PDF</button>
+        <button id="inv-save-pdf" class="btn" type="button">Save PDF</button>
+        <button id="inv-finish" class="btn primary" type="button">Finish invoice</button>
+      </div>
+      <p id="inv-sub" class="muted small"></p>
+      <div id="inv-rule" class="inv-rule">
+        <span>Fill prices at</span><input id="inv-pct" type="number" min="1" max="1000" step="1" aria-label="Percent of market price"><span>% of market, round up to</span>
+        <select id="inv-step" aria-label="Round prices up to"><option value="1">the cent</option><option value="25">$0.25</option><option value="50">$0.50</option><option value="100">whole dollar</option></select>
+        <span>, at least $</span><input id="inv-min" type="text" inputmode="decimal" aria-label="Minimum price">
+        <span class="spacer"></span>
+        <button id="inv-reset-all" class="btn" type="button" title="Clear every typed price so all cards use the rule">Use rule for all</button>
+        <button id="inv-refresh" class="btn" type="button" title="Get today's market prices from Scryfall for these cards">Refresh market prices</button>
+      </div>
+      <p class="muted small inv-hint">Your price is what the buyer pays, <span id="inv-tax-name">sales tax</span> included. The invoice lists each card before tax and adds the tax at the bottom, so the total is exactly what you quoted.</p>
+      <div class="table-wrap inv-table"><table id="inv-lines"></table></div>
+      <div class="inv-bottom">
+        <div class="inv-details">
+          <label class="field">Buyer <input id="inv-buyer" type="text" maxlength="120" placeholder="Optional" autocomplete="off"></label>
+          <label class="field">Buyer contact <input id="inv-contact" type="text" maxlength="200" placeholder="Optional: email or phone" autocomplete="off"></label>
+          <label class="field">Paid with <select id="inv-payment"><option>Cash</option><option>Venmo</option><option>PayPal</option><option>Cash App</option><option>Zelle</option><option>Card</option><option>Other</option></select></label>
+          <label class="field">Note on the invoice <textarea id="inv-note" rows="2" maxlength="1000" placeholder="Optional"></textarea></label>
+        </div>
+        <div class="inv-totals" id="inv-totals"></div>
+      </div>
+    </div>
+    <div id="inv-tax" hidden>
+      <div class="panel-head"><h3>Sales tax summary</h3><span class="spacer"></span>
+        <div class="seg" id="inv-tax-period" role="group" aria-label="Group by"><button type="button" data-period="month" class="on">By month</button><button type="button" data-period="quarter">By quarter</button></div>
+        <button id="inv-tax-export" class="btn" type="button">Export CSV</button>
+      </div>
+      <p class="muted small">Finished invoices only. Voided invoices are left out. Each invoice uses the tax rate it was finished with.</p>
+      <div class="table-wrap inv-table" id="inv-tax-table"></div>
+    </div>
+  </section>
+</main>
+<dialog id="invpick">
+  <h3>Add to which invoice?</h3>
+  <p class="muted small" id="invpick-sub"></p>
+  <ul id="invpick-list" class="invpick-list"></ul>
+  <div class="row-between"><button class="btn" id="invpick-cancel" type="button">Cancel</button><button class="btn primary" id="invpick-ok" type="button">Continue</button></div>
+</dialog>
 
 <!-- ============ SALES ============ -->
 <main id="sales" class="tab">
@@ -251,6 +308,18 @@
     <p id="settings-note" class="muted small"></p>
   </section>
   <section class="panel narrow">
+    <div class="panel-head"><h3>Invoices</h3></div>
+    <label class="field">Your name or shop name <input id="is-name" type="text" maxlength="120" autocomplete="off"></label>
+    <label class="field">Contact shown on invoices <textarea id="is-contact" rows="2" maxlength="400" placeholder="Email, phone, Instagram…"></textarea></label>
+    <div class="field-row">
+      <label class="field">Sales tax rate (%) <input id="is-rate" type="text" inputmode="decimal"></label>
+      <label class="field">Tax name on invoices <input id="is-label" type="text" maxlength="60"></label>
+    </div>
+    <label class="field">Line at the bottom of invoices <input id="is-footer" type="text" maxlength="200"></label>
+    <div class="toolbar"><button id="is-save" class="btn primary" type="button">Save</button></div>
+    <p class="muted small">NC rates depend on the county where you sell (most are 6.75–7.25%, Durham and Orange are 7.5%). Finished invoices keep the rate they were made with.</p>
+  </section>
+  <section class="panel narrow">
     <div class="panel-head"><h3>Updates</h3><span id="app-version" class="pill"></span></div>
     <p id="upd-status" class="muted small">Checking is optional and nothing about you is sent. The app only asks GitHub whether a newer version exists.</p>
     <div class="toolbar">
@@ -291,6 +360,7 @@
 </dialog>
 <div id="card-peek" class="card-peek" aria-hidden="true" hidden><img alt=""><div class="peek-msg"></div><div class="peek-hint"></div></div>
 <div id="toasts" aria-live="polite"></div>
+<script src="invoice-math.js"></script>
 <script src="search.js"></script>
 <script src="app.js"></script>
 </body>
