@@ -1058,10 +1058,31 @@ function renderReconcile(r) {
         `<td class="qty">${money(r.marketCents == null ? null : r.marketCents / 100)}</td><td>${esc(r.anomaly)}${r.ratio ? ` (${Math.round(r.ratio * 100)}% of market)` : ''}</td></tr>`).join('')
       }</tbody></table></div>${more(g.prices)}</div>`;
   }
-  $('#rec-groups').innerHTML = html;
+  $('#rec-groups').innerHTML = unsyncedHtml(r) + html;
+}
+// Orders sold on Mana Pool that haven't come off the inventory here yet. Shipped ones count too: until an order is
+// applied on the Orders tab, its cards are still counted here.
+function unsyncedHtml(r) {
+  const list = r.unsyncedOrders || [];
+  if (!list.length) return `<div class="rec-ok">Every Mana Pool order from the last ${r.days} days has been applied here.</div>`;
+  const copies = list.reduce((n, o) => n + o.copies, 0);
+  const cards = (o) => o.items.map((i) => `${i.qty}× ${i.name}`).join(', ') + (o.otherItems ? ` · +${o.otherItems} non-card` : '');
+  return `<div class="diff-group" data-group="unsynced"><h4><span class="diff-tag info">⟳</span>Orders not applied here yet (${list.length.toLocaleString()} · ${copies.toLocaleString()} card${copies === 1 ? '' : 's'})
+      <span class="spacer"></span><button id="rec-open-orders" class="btn" type="button">Open on Orders tab</button></h4>
+    <p class="muted small why">Sold on Mana Pool in the last ${r.days} days, but their cards are still counted in your inventory. Apply them on the Orders tab to take the cards off.</p>
+    <div class="table-wrap"><table><thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="num">Cards</th><th class="num">Total</th><th>What’s in it</th></tr></thead><tbody>${
+    list.map((o) => `<tr><td class="name">${esc(o.label || o.id)}${o.customer ? `<div class="muted small">${esc(o.customer)}</div>` : ''}</td><td>${esc(String(o.createdAt).slice(0, 10))}</td>` +
+      `<td><span class="pill ${DONE.test(o.status) ? '' : 'bad'}">${esc(o.status)}</span></td><td class="qty">${o.copies}</td>` +
+      `<td class="qty">${money(o.totalCents == null ? null : o.totalCents / 100)}</td><td class="note" title="${esc(cards(o))}">${esc(cards(o))}</td></tr>`).join('')
+    }</tbody></table></div></div>`;
 }
 // Click a header to sort that group by it; click again to flip. Numbers start biggest first, text A to Z.
 $('#rec-groups').addEventListener('click', (e) => {
+  if (e.target.id === 'rec-open-orders') return void guarded(async () => {
+    orders = await window.api.openUnsyncedOrders();
+    selected.clear(); orders.forEach((o) => selected.add(o.id));
+    showTab('orders'); renderOrders();
+  });
   const th = e.target.closest('th[data-sort]'), grp = th && th.closest('[data-group]');
   if (!th || !recResult) return;
   const k = grp.dataset.group, key = th.dataset.sort, [cur, dir] = recSort[k] || REC_DEFAULT[k];

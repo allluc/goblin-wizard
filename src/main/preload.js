@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('api', {
   reconcileSettings: call('reconcile:settings'),
   runReconcile: call('reconcile:run'),
   exportReconcile: call('reconcile:export'),
+  openUnsyncedOrders: call('reconcile:openOrders'),
   onReconcileProgress: (cb) => ipcRenderer.on('reconcile:progress', (_e, p) => cb(p)),
   listSnapshots: call('snapshots:list'),
   createSnapshot: call('snapshots:create'),

@@ -17,7 +17,16 @@ const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, remo
 const { fetchPrices, fetchImages, fetchCardInfo } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
 
-let store, sales, invoices, win, log, updater, snapshots, ordersCache = [], lastReconcile = null;
+let store, sales, invoices, win, log, updater, snapshots, ordersCache = [], lastReconcile = null, lastUnsynced = [];
+
+// Orders sold on Mana Pool but not applied here, newest first, as the Reconcile tab lists them.
+function unsyncedForScreen(orders) {
+  return orders.map((o) => ({
+    id: o.id, label: o.label, customer: o.customer, createdAt: o.createdAt, status: o.status, totalCents: o.totalCents, otherItems: o.otherItems,
+    copies: o.items.reduce((n, i) => n + i.qty, 0),
+    items: o.items.map((i) => ({ name: i.name, setCode: i.setCode, number: i.number, finish: i.finish, condition: i.condition, qty: i.qty })),
+  })).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}
 
 // Saves an automatic snapshot: kind 'import' right after each CSV upload, kind 'restore' just before a restore
 // (if that one cannot be saved, the restore is stopped and the error reaches the UI).
@@ -473,10 +482,16 @@ app.whenReady().then(() => {
     const since = new Date(Date.now() - days * 86400000).toISOString();
     const unsynced = await fetchOrders({ ...creds, since, only: (o) => !applied.has(String(o.id)) && o.latest_fulfillment_status !== 'refunded' });
     lastReconcile = reconcile({ cards: store.data.cards, listings, unsyncedOrders: unsynced, locations });
+    lastUnsynced = unsynced;
     const g = lastReconcile.groups;
     log.info('reconcile', `${listings.length} listings, ${unsynced.length} unsynced orders, scope ${locations ? locations.length + ' location(s)' : 'all'}: ` +
       `over ${g.over.length}, missing ${g.missing.length}, under ${g.under.length}, explained ${g.explained.length}, price flags ${g.prices.length}`);
-    return { ...forScreen(lastReconcile, Infinity), days };
+    return { ...forScreen(lastReconcile, Infinity), days, unsyncedOrders: unsyncedForScreen(unsynced) };
+  });
+  // The last check's unsynced orders become the Orders tab's list, so they can be picked and applied there as usual.
+  handle('reconcile:openOrders', () => {
+    ordersCache = lastUnsynced;
+    return ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));
   });
   handle('reconcile:export', () => {
     if (!lastReconcile) throw new Error('Run a check first.');
