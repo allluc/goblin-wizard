@@ -97,3 +97,13 @@ test('fetchOrders only fetches line items for the orders picked by `only`', asyn
   assert.deepStrictEqual(got.map((o) => o.id), ['a']);
   assert.deepStrictEqual(asked.filter((p) => !p.endsWith('/seller/orders')), ['/api/v1/seller/orders/a']);
 });
+
+test('a Mint copy matches the same card listed as Near Mint on Mana Pool', () => {
+  const r = reconcile({
+    cards: [card('Getaway Barrel', 'HOB', 16, { condition: 'mint' }), card('Bejeweled Warg', 'HOB', 2, { condition: 'mint' })],
+    listings: [listing('Getaway Barrel', 16), listing('Bejeweled Warg', 3)],
+  });
+  assert.strictEqual(r.groups.missing.length, 0);
+  assert.strictEqual(r.totals.matched, 1);
+  assert.deepStrictEqual(r.groups.over.map((x) => [x.name, x.have, x.listed, x.condition]), [['Bejeweled Warg', 2, 3, 'near_mint']]);
+});

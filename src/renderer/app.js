@@ -9,7 +9,7 @@ let sort = { key: 'name', dir: 1 }, visibleIds = [];
 const COLS = [['name', 'Card'], ['setCode', 'Set'], ['number', '#'], ['finish', 'Finish'], ['condition', 'Cond.'], ['language', 'Lang'],
   ['binder', 'Location'], ['qty', 'Qty', 1], ['price', 'Price', 1], ['total', 'Total', 1]];
 const RARITY = { common: 1, uncommon: 2, rare: 3, mythic: 4 };
-const COND = { near_mint: 'NM', lightly_played: 'LP', moderately_played: 'MP', heavily_played: 'HP', damaged: 'DMG', unconditioned: 'UC' };
+const COND = { mint: 'M', near_mint: 'NM', lightly_played: 'LP', moderately_played: 'MP', heavily_played: 'HP', damaged: 'DMG', unconditioned: 'UC' };
 const money = (v) => (v == null ? '—' : '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const val = (c, k) => (k === 'total' ? (c.price ?? -1) * c.qty : k === 'rarity' ? RARITY[c.rarity] || 0 : c[k]);

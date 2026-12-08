@@ -153,7 +153,7 @@ function taxCsv(rows) {
 // ---- printable invoice (rendered to PDF in a hidden window with JavaScript off)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const COND = { near_mint: 'Near Mint', lightly_played: 'Lightly Played', moderately_played: 'Moderately Played', heavily_played: 'Heavily Played', damaged: 'Damaged' };
+const COND = { mint: 'Mint', near_mint: 'Near Mint', lightly_played: 'Lightly Played', moderately_played: 'Moderately Played', heavily_played: 'Heavily Played', damaged: 'Damaged' };
 const TREAT = { showcase: 'Showcase', extendedart: 'Extended Art', borderless: 'Borderless', fullart: 'Full Art' };
 const FINISH = { foil: 'Foil', etched: 'Etched Foil' };
 

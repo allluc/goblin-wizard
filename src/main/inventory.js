@@ -3,6 +3,8 @@ const { cardKey } = require('./manabox');
 const { toCsv } = require('./csv');
 
 const CONDITION_ORDER = ['near_mint', 'lightly_played', 'moderately_played', 'heavily_played', 'damaged'];
+// ManaBox's Mint is Mana Pool's Near Mint (its best grade), so it ranks with Near Mint.
+const rank = (c) => CONDITION_ORDER.indexOf(c === 'mint' ? 'near_mint' : c);
 
 function candidates(cards, item) {
   const sameCard = (c) => item.scryfallId
@@ -12,14 +14,12 @@ function candidates(cards, item) {
     (!item.language || c.language === item.language));
 }
 
-// Rank rows to take stock from: exact condition first, then nearest condition.
+// Rank rows to take stock from: nearest condition first (Mint counts as Near Mint), exact condition breaking ties.
 function ranked(rows, condition) {
-  const idx = (c) => CONDITION_ORDER.indexOf(c);
-  const want = idx(condition);
+  const want = rank(condition);
+  const dist = (c) => (want < 0 ? 0 : 2 * Math.abs(rank(c) - want)) + (c === condition ? 0 : 1);
   return [...rows].sort((a, b) => {
-    const da = want < 0 ? 0 : Math.abs(idx(a.condition) - want);
-    const db = want < 0 ? 0 : Math.abs(idx(b.condition) - want);
-    return da - db || a.binder.localeCompare(b.binder);
+    return dist(a.condition) - dist(b.condition) || a.binder.localeCompare(b.binder);
   });
 }
 

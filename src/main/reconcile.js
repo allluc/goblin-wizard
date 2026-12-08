@@ -1,7 +1,8 @@
 'use strict';
 // Compares Goblin Wizard's inventory with the seller's Mana Pool listings. Read only: nothing here changes either side.
 //
-// Cards are matched by printing (Scryfall id, or set + number + name), finish, condition and language. Mana Pool has no
+// Cards are matched by printing (Scryfall id, or set + number + name), finish, condition (Mint counts as Near Mint)
+// and language. Mana Pool has no
 // locations, so Goblin Wizard's copies are added up across the locations being checked.
 //
 // Orders that sold on Mana Pool but have not been applied here yet ("unsynced") already lowered the Mana Pool
@@ -19,16 +20,19 @@ const { toCsv } = require('./csv');
 
 const LIMIT = 500; // rows per group sent to the screen; the CSV export has all of them
 
+// Mana Pool's best grade is Near Mint, so a card ManaBox calls Mint is listed there as NM: compare them as one grade.
+const grade = (cond) => (cond === 'mint' ? 'near_mint' : cond || '');
+
 function identity(c) {
   const printing = c.scryfallId || `${c.setCode}:${c.number}:${String(c.name || '').toLowerCase()}`;
-  return [printing, c.finish || 'normal', c.condition || '', c.language || 'en'].join('|');
+  return [printing, c.finish || 'normal', grade(c.condition), c.language || 'en'].join('|');
 }
 
 const order = (a, b) => a.name.localeCompare(b.name) || a.setCode.localeCompare(b.setCode) ||
   String(a.number).localeCompare(String(b.number), undefined, { numeric: true }) || a.condition.localeCompare(b.condition);
 
 function describe(c) {
-  return { name: c.name, setCode: c.setCode, number: c.number, finish: c.finish || 'normal', condition: c.condition || '', language: c.language || 'en' };
+  return { name: c.name, setCode: c.setCode, number: c.number, finish: c.finish || 'normal', condition: grade(c.condition), language: c.language || 'en' };
 }
 
 // locations: array of location names to check, or null/empty for all of them.

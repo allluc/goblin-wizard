@@ -236,3 +236,14 @@ test('orders carry the buyer name when Mana Pool provides one', () => {
   assert.equal(normalizeOrder({ id: 'x', shipping_address: { name: 'Ada Lovelace' }, items: [] }).customer, 'Ada Lovelace');
   assert.equal(normalizeOrder({ id: 'y', items: [] }).customer, '');
 });
+
+test('a Near Mint order is pulled from Mint stock before Lightly Played', () => {
+  const base = { name: 'Getaway Barrel', setCode: 'hob', number: '98', scryfallId: 'gb', finish: 'normal', language: 'en' };
+  const cards = [
+    { ...base, id: 'a', binder: 'A binder', condition: 'lightly_played', qty: 5 },
+    { ...base, id: 'b', binder: 'B binder', condition: 'mint', qty: 5 },
+  ];
+  const orders = [{ id: 'o1', label: '#1', items: [{ ...base, condition: 'near_mint', qty: 2 }] }];
+  const lines = buildPullList(orders, cards);
+  assert.deepStrictEqual(lines.map((l) => [l.location, l.condition, l.qty]), [['B binder', 'mint', 2]]);
+});
