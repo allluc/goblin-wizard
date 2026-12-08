@@ -14,7 +14,7 @@ const InvoiceMath = require('../renderer/invoice-math');
 const { SalesStore, normalizeSale, summarize: summarizeSales, salesCsv } = require('./sales');
 const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards, renameLocations, mergesLocations } = require('./inventory');
-const { fetchPrices, fetchCardInfo } = require('./scryfall');
+const { fetchPrices, fetchImages, fetchCardInfo } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
 
 let store, sales, invoices, win, log, updater, snapshots, ordersCache = [], lastReconcile = null;
@@ -130,6 +130,25 @@ app.whenReady().then(() => {
   handle('snapshots:openFolder', () => { fs.mkdirSync(snapshots.dir, { recursive: true }); return shell.openPath(snapshots.dir); });
 
   handle('cards:list', () => store.data.cards);
+
+  // Picture URLs for any cards by Scryfall id (Orders tab hover): from the inventory when it has them, else asked
+  // from Scryfall once and remembered in imageCache (kept to the newest 5,000).
+  handle('cards:images', async (_e, ids) => {
+    const want = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))].slice(0, 2000);
+    const cache = store.data.imageCache || (store.data.imageCache = {}), out = {};
+    for (const c of store.data.cards) if (Array.isArray(c.images) && want.includes(c.scryfallId)) out[c.scryfallId] = c.images;
+    for (const id of want) if (!out[id] && Array.isArray(cache[id])) out[id] = cache[id];
+    const missing = want.filter((id) => !out[id]);
+    if (missing.length) {
+      const got = await fetchImages(missing, { fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}` });
+      for (const id of missing) { out[id] = got[id] || []; if (got[id]) cache[id] = got[id]; }
+      const keys = Object.keys(cache);
+      if (keys.length > 5000) for (const k of keys.slice(0, keys.length - 5000)) delete cache[k];
+      store.save();
+      log.info('images', `looked up ${missing.length} card picture(s) on Scryfall, ${Object.keys(got).length} found`);
+    }
+    return out;
+  });
 
   // Each card's Location comes from the CSV's "Binder Name" column (the file name is used
   // only for rows where that column is blank), so one file can hold several locations.

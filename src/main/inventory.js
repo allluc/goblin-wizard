@@ -55,7 +55,7 @@ function line(item, location, condition, units) {
   const byOrder = {};
   for (const u of units) byOrder[u] = (byOrder[u] || 0) + 1;
   return {
-    location, name: item.name, setCode: item.setCode, number: item.number, finish: item.finish,
+    location, name: item.name, setCode: item.setCode, number: item.number, finish: item.finish, scryfallId: item.scryfallId || '',
     condition, wantedCondition: item.condition, qty: units.length, shortfall: 0, byOrder,
     orders: Object.entries(byOrder).map(([o, n]) => (n > 1 ? `${o} x${n}` : o)).join(', '),
   };

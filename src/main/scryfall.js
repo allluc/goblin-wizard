@@ -34,6 +34,11 @@ function treatmentOf(c) {
 
 // What the Sales tab needs to group sold cards: type line, colors, rarity, set name.
 // Double-faced cards keep their colors on the faces; the front face counts.
+// Just the picture URLs ([front, back] for double-faced cards), for cards that aren't in the inventory.
+async function fetchImages(scryfallIds, opts = {}) {
+  return fetchCollection(scryfallIds, opts, imagesOf);
+}
+
 async function fetchCardInfo(scryfallIds, opts = {}) {
   return fetchCollection(scryfallIds, opts, (c) => {
     const front = (c.card_faces && c.card_faces[0]) || {};
@@ -108,4 +113,4 @@ function retryAfterMs(res) {
 }
 
 const num = (v) => (v == null ? null : Number(v));
-module.exports = { fetchPrices, fetchCardInfo, treatmentOf, imagesOf, TREATMENTS };
+module.exports = { fetchPrices, fetchImages, fetchCardInfo, treatmentOf, imagesOf, TREATMENTS };

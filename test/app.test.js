@@ -46,6 +46,7 @@ test('pick sheet: one line per location, exact condition first, shortfall flagge
   const big = buildPullList([normalizeOrder({ ...order, items: [{ ...order.items[0], quantity: 20 }] })], cards);
   const miss = big.find((l) => l.location === 'NOT IN COLLECTION');
   assert.strictEqual(miss.shortfall, 14);
+  assert.ok(big.every((l) => l.scryfallId === 'abc')); // every line, shortfalls too, knows its card for the hover picture
   assert.strictEqual(big[big.length - 1], miss); // shortfalls sort last
   assert.strictEqual(cards.reduce((n, c) => n + c.qty, 0), 8); // building a sheet never mutates stock
 });

@@ -60,7 +60,7 @@ addEventListener('error', (e) => { window.api.logRenderer('error', `${e.message}
 addEventListener('unhandledrejection', (e) => { window.api.logRenderer('error', 'Unhandled: ' + (e.reason && e.reason.message || e.reason)).then(refreshLogBadge); });
 const status = (t) => { $('#status').textContent = t; };
 
-// ---------- card picture while hovering a card name in the inventory. Shift shows the back of a double-faced card.
+// ---------- card picture while hovering a card name (Inventory, and the pick sheet on the Orders tab). Shift shows the back of a double-faced card.
 // Pictures come from Scryfall's image CDN (URLs saved by the price refresh); Chromium's HTTP cache keeps viewed ones offline.
 const peek = $('#card-peek'), peekImg = peek.querySelector('img'), peekMsg = peek.querySelector('.peek-msg');
 let peekTimer = 0, peekCard = null, peekFace = 0, peekX = 0, peekY = 0;
@@ -76,7 +76,7 @@ function showPeek() {
   if (url) { if (peekImg.getAttribute('src') !== url) { peek.classList.add('loading'); peekImg.src = url; } }
   else peekImg.removeAttribute('src');
   peekMsg.textContent = url ? '' : !c.scryfallId ? 'This card has no Scryfall ID, so there is no picture.'
-    : Array.isArray(c.images) ? 'Scryfall has no picture for this card.' : 'No picture yet. Click Refresh prices to load card pictures.';
+    : Array.isArray(c.images) ? 'Scryfall has no picture for this card.' : c.imagesLoading ? 'Loading picture…' : 'No picture yet. Click Refresh prices to load card pictures.';
   peek.querySelector('.peek-hint').textContent = imgs.length > 1 ? (peekFace ? 'Back face · let go of Shift for the front' : 'Hold Shift to see the back') : '';
   peek.hidden = false; placePeek();
 }
@@ -87,16 +87,21 @@ peekImg.addEventListener('error', () => {
   peekMsg.textContent = "Couldn't load the picture. Check your internet connection.";
   peekImg.removeAttribute('src');
 });
-$('#grid tbody').addEventListener('mouseover', (e) => {
-  const td = e.target.closest('td.name[data-id]');
-  if (!td) { hidePeek(); return; }
-  const c = cards.find((x) => x.id === td.dataset.id);
-  if (!c || c === peekCard) return;
-  hidePeek(); peekCard = c; peekFace = e.shiftKey ? 1 : 0; peekX = e.clientX; peekY = e.clientY;
-  peekTimer = setTimeout(showPeek, 150);
-});
-$('#grid tbody').addEventListener('mousemove', (e) => { peekX = e.clientX; peekY = e.clientY; if (!peek.hidden) placePeek(); });
-$('#grid tbody').addEventListener('mouseleave', hidePeek);
+// Shows the picture while hovering a name cell in `body`; `find(td)` returns the card ({ scryfallId, images }) for a cell.
+function hoverPictures(body, find) {
+  body.addEventListener('mouseover', (e) => {
+    const td = e.target.closest('td.name');
+    const c = td && find(td);
+    if (!c) { hidePeek(); return; }
+    if (c === peekCard) return;
+    hidePeek(); peekCard = c; peekFace = e.shiftKey ? 1 : 0; peekX = e.clientX; peekY = e.clientY;
+    peekTimer = setTimeout(showPeek, 150);
+  });
+  body.addEventListener('mousemove', (e) => { peekX = e.clientX; peekY = e.clientY; if (!peek.hidden) placePeek(); });
+  body.addEventListener('mouseleave', hidePeek);
+}
+hoverPictures($('#grid tbody'), (td) => td.dataset.id && cards.find((x) => x.id === td.dataset.id));
+hoverPictures($('#pull-grid tbody'), (td) => { const tr = td.closest('tr[data-i]'); return tr ? pullLines[+tr.dataset.i] : null; });
 document.addEventListener('scroll', hidePeek, true);
 for (const type of ['keydown', 'keyup']) {
   addEventListener(type, (e) => {
@@ -414,6 +419,23 @@ async function refreshPull() {
   });
   $('#pull-grid tbody').innerHTML = html;
   applyPullSearch();
+  loadPullPictures(lines);
+}
+// Pick-sheet lines come from orders, so they carry only the Scryfall id: their pictures are looked up in the background.
+async function loadPullPictures(lines) {
+  const need = lines.filter((l) => l.scryfallId && !Array.isArray(l.images));
+  if (!need.length) return;
+  need.forEach((l) => { l.imagesLoading = true; });
+  try {
+    const got = await window.api.cardImages([...new Set(need.map((l) => l.scryfallId))]);
+    for (const l of need) l.images = got[l.scryfallId] || [];
+  } catch (err) {
+    for (const l of need) l.images = undefined;
+    window.api.logRenderer('warn', 'card pictures for the pick sheet: ' + err.message);
+  } finally {
+    need.forEach((l) => { l.imagesLoading = false; });
+    if (peekCard && need.includes(peekCard) && !peek.hidden) showPeek();
+  }
 }
 // Pick sheet search: hides the lines that don't match (card, set, number, location or order) without rebuilding the
 // table, so ticked boxes stay ticked. Printing and the CSVs always include the whole sheet.

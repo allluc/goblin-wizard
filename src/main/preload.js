@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   openLogFolder: call('log:openFolder'),
   pathForFile: (file) => webUtils.getPathForFile(file),
   listCards: call('cards:list'),
+  cardImages: call('cards:images'),
   importLocations: call('cards:importLocations'),
   exportManabox: call('cards:exportManabox'),
   exportByLocation: call('cards:exportByLocation'),
