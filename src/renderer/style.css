@@ -296,3 +296,4 @@ tr.picked td { background:var(--acc-soft); }
 .diff-tag.rem { background:color-mix(in srgb, var(--bad) 18%, transparent); color:var(--bad); }
 .diff-tag.chg { background:color-mix(in srgb, var(--warn) 18%, transparent); color:var(--warn); }
 .snap-done { padding:10px 12px; border-radius:10px; background:color-mix(in srgb, var(--good) 14%, var(--panel)); border:1px solid color-mix(in srgb, var(--good) 40%, var(--panel)); margin:10px 0; }
+.price-alt { color:var(--mute); } .price-alt sup { font-size:9px; margin-left:1px; }

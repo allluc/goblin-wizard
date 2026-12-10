@@ -4,7 +4,7 @@ Electron app for managing a Magic: The Gathering store inventory.
 
 - **Import location CSVs:** select one or more ManaBox-format CSVs. Each file's name is stored as the Location of every card in it (`Trade Binder.csv` → Location "Trade Binder"). Re-importing a file replaces just that location. Duplicate rows are merged.
 - **Collection view:** sort by any column, search, filter by location, set, rarity, finish, condition; group by location with per-collection totals; edit quantities inline.
-- **Prices:** "Refresh prices" pulls market prices from Scryfall by Scryfall ID (USD, foil/etched aware).
+- **Prices:** "Refresh prices" pulls Mana Pool's market price for each card by Scryfall ID (USD; foil and etched use Mana Pool's foil market price). When Mana Pool has no market price for a card, TCGplayer's (from Scryfall) is used and marked †. Showcase/borderless treatments and card pictures still come from Scryfall.
 - **Mana Pool:** fetch seller orders, pick which to fulfil, get a **pull list** (sorted by location, flags shortfalls) and export it as CSV.
 - **ManaBox sync:** ManaBox has no API, so the loop is: *Apply* shipped orders (subtracts stock, each order once) → *Export ManaBox CSV* → re-import in ManaBox.
 
@@ -27,7 +27,7 @@ The pixel-art goblin wizard is defined in `assets/sprites.json` (16x16 grids, 5 
 
 ## API keys
 
-Enter your Mana Pool email and token in the **Settings** tab, press Save, then Test connection. Nothing is read from environment variables or files you have to edit. Scryfall prices need no key.
+Enter your Mana Pool email and token in the **Settings** tab, press Save, then Test connection. Nothing is read from environment variables or files you have to edit. Prices need no key: Mana Pool's price lookup and Scryfall are public.
 
 ## Releasing a Windows .exe and Mac .dmg
 

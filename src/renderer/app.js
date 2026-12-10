@@ -191,7 +191,7 @@ function render() {
       <td>${esc(c.number)}</td><td>${finishPill(c.finish, c.treatment)}</td><td>${condPill(c.condition)}</td><td>${esc(c.language)}</td>
       <td><span class="loc-chip">${esc(c.binder)}</span></td>
       <td class="num"><input class="qty" type="number" min="0" value="${c.qty}" data-id="${esc(c.id)}" aria-label="Quantity"></td>
-      <td class="num">${money(c.price)}</td><td class="num">${money(c.price == null ? null : c.price * c.qty)}</td></tr>`;
+      <td class="num">${priceCell(c)}</td><td class="num">${money(c.price == null ? null : c.price * c.qty)}</td></tr>`;
   }
   $('#grid tbody').innerHTML = html || `<tr><td colspan="${COLS.length + 1}" class="muted" style="text-align:center;padding:28px">No cards match these filters.</td></tr>`;
   const pageRows = rows.slice(page * PAGE, page * PAGE + PAGE);
@@ -337,6 +337,14 @@ $('#pager').addEventListener('click', (e) => { if (e.target.id === 'prev') page-
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); }
 });
+
+// Prices are Mana Pool's market price; a card Mana Pool has none for falls back to TCGplayer's, marked with a dagger.
+function priceCell(c) {
+  if (c.price == null) return money(null);
+  if (c.priceSource === 'tcgplayer') return `<span class="price-alt" title="TCGplayer market price: Mana Pool has no market price for this card">${money(c.price)}<sup>†</sup></span>`;
+  if (c.priceSource === 'manapool') return `<span title="Mana Pool market price">${money(c.price)}</span>`;
+  return `<span class="price-alt" title="Old TCGplayer price: click Refresh prices for Mana Pool's">${money(c.price)}</span>`;
+}
 
 // ---------- importing (button + drag & drop)
 async function doImport(paths) {

@@ -34,7 +34,7 @@
     <button id="import-locations" class="btn primary wide">＋ Import location CSVs</button>
     <p class="muted small">Or drag CSV files anywhere onto this window. Each card's Binder Name becomes its Location.</p>
     <div class="side-actions">
-      <button id="refresh-prices" class="btn wide">Refresh prices</button>
+      <button id="refresh-prices" class="btn wide" title="Mana Pool market prices (TCGplayer's, marked †, when Mana Pool has none)">Refresh prices</button>
       <button id="export-mb" class="btn wide">Export all for ManaBox</button>
       <button id="export-locs" class="btn wide" title="One ManaBox CSV per location, named after it, in a new folder">Export by location</button>
       <button id="export-view" class="btn wide" hidden></button>
@@ -183,7 +183,7 @@
         <span>, at least $</span><input id="inv-min" type="text" inputmode="decimal" aria-label="Minimum price">
         <span class="spacer"></span>
         <button id="inv-reset-all" class="btn" type="button" title="Clear every typed price so all cards use the rule">Use rule for all</button>
-        <button id="inv-refresh" class="btn" type="button" title="Get today's market prices from Scryfall for these cards">Refresh market prices</button>
+        <button id="inv-refresh" class="btn" type="button" title="Get Mana Pool's current market prices for these cards (TCGplayer's when Mana Pool has none)">Refresh market prices</button>
       </div>
       <p class="muted small inv-hint">Your price is what the buyer pays, <span id="inv-tax-name">sales tax</span> included. The invoice lists each card before tax and adds the tax at the bottom, so the total is exactly what you quoted.</p>
       <div class="table-wrap inv-table"><table id="inv-lines"></table></div>

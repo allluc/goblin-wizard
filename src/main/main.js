@@ -8,7 +8,7 @@ const { Logger } = require('./logger');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey } = require('./manabox');
-const { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection } = require('./manapool');
+const { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection, fetchMarketPrices } = require('./manapool');
 const inv = require('./invoices');
 const InvoiceMath = require('../renderer/invoice-math');
 const { SalesStore, normalizeSale, summarize: summarizeSales, salesCsv } = require('./sales');
@@ -18,6 +18,32 @@ const { fetchPrices, fetchImages, fetchCardInfo } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
 
 let store, sales, invoices, win, log, updater, snapshots, ordersCache = [], lastReconcile = null, lastUnsynced = [];
+
+const scryfallOpts = () => ({
+  fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}`,
+  onRetry: ({ status, attempt, delayMs }) => log.warn('prices', `Scryfall HTTP ${status}, retry ${attempt} in ${delayMs} ms`),
+});
+// Market price per card ({ scryfallId, finish }), in dollars: Mana Pool's market price, or TCGplayer's (via Scryfall)
+// when Mana Pool has none for that printing and finish. Returns [{ price, source }] in the same order; source is
+// 'manapool', 'tcgplayer' or null (no price anywhere). An entry is undefined when neither service knows the card.
+async function marketPrices(items, onProgress) {
+  const mp = await fetchMarketPrices(items.map((c) => c.scryfallId), {
+    fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}`, onProgress,
+    onRetry: ({ status, attempt, delayMs }) => log.warn('prices', `Mana Pool HTTP ${status}, retry ${attempt} in ${delayMs} ms`),
+  });
+  const out = items.map((c) => { const p = mp[c.scryfallId], v = p ? p[c.finish || 'normal'] : null; return v != null ? { price: v, source: 'manapool' } : undefined; });
+  const rest = items.filter((c, i) => !out[i] && c.scryfallId);
+  if (rest.length) {
+    const sf = await fetchPrices(rest.map((c) => c.scryfallId), { ...scryfallOpts(), onProgress });
+    items.forEach((c, i) => {
+      if (out[i]) return;
+      const p = sf[c.scryfallId];
+      if (p) { const v = p[c.finish] ?? p.normal ?? null; out[i] = { price: v, source: v == null ? null : 'tcgplayer' }; }
+      else if (mp[c.scryfallId]) out[i] = { price: null, source: null };
+    });
+  }
+  return out;
+}
 
 // Orders sold on Mana Pool but not applied here, newest first, as the Reconcile tab lists them.
 function unsyncedForScreen(orders) {
@@ -252,27 +278,24 @@ app.whenReady().then(() => {
   });
 
   handle('cards:refreshPrices', async () => {
-    // Scryfall updates prices once a day, so cards priced in the last 12 hours are skipped:
-    // fewer requests, and a second click doesn't hammer the API.
-    const fresh = Date.now() - 12 * 60 * 60 * 1000;
-    // Cards from before the showcase/borderless indicator or the hover preview have no `treatment` / `images` yet,
-    // so they are read once more too.
-    const stale = store.data.cards.filter((c) => !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh) ||
-      (c.scryfallId && (!Array.isArray(c.treatment) || !Array.isArray(c.images))));
+    // Mana Pool updates its market prices about hourly, so cards priced in the last hour are skipped: fewer requests,
+    // and a second click doesn't hammer the API. Cards priced before prices came from Mana Pool have no priceSource.
+    const fresh = Date.now() - 60 * 60 * 1000;
+    const stale = store.data.cards.filter((c) => !c.priceSource || !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh));
     log.info('prices', `refresh started: ${stale.length} of ${store.data.cards.length} row(s) need prices`);
-    const prices = await fetchPrices(stale.map((c) => c.scryfallId), {
-      fetchImpl: loggedFetch,
-      userAgent: `GoblinWizard/${app.getVersion()}`,
-      onProgress: (done, total) => win.webContents.send('prices:progress', { done, total }),
-      onRetry: ({ status, attempt, delayMs }) => log.warn('prices', `Scryfall HTTP ${status}, retry ${attempt} in ${delayMs} ms`),
-    });
+    const progress = (done, total) => win.webContents.send('prices:progress', { done, total });
+    const got = await marketPrices(stale, progress);
     const now = new Date().toISOString();
-    for (const c of stale) {
-      const p = prices[c.scryfallId];
-      if (p) { c.price = p[c.finish] ?? p.normal ?? null; c.priceUpdated = now; c.treatment = p.treatment; c.images = p.images; }
+    stale.forEach((c, i) => { if (got[i]) { c.price = got[i].price; c.priceSource = got[i].source; c.priceUpdated = now; } });
+    // Showcase/borderless and the hover picture still come from Scryfall, once per card.
+    const info = store.data.cards.filter((c) => c.scryfallId && (!Array.isArray(c.treatment) || !Array.isArray(c.images)));
+    if (info.length) {
+      const sf = await fetchPrices(info.map((c) => c.scryfallId), { ...scryfallOpts(), onProgress: progress });
+      for (const c of info) { const p = sf[c.scryfallId]; if (p) { c.treatment = p.treatment; c.images = p.images; } }
     }
     store.save();
-    log.info('prices', `refresh done: ${Object.keys(prices).length} cards priced`);
+    const by = stale.reduce((n, c, i) => { const s = got[i] ? got[i].source || 'none' : 'none'; n[s] = (n[s] || 0) + 1; return n; }, {});
+    log.info('prices', `refresh done: ${JSON.stringify(by)}`);
     return store.data.cards;
   });
 
@@ -416,15 +439,14 @@ app.whenReady().then(() => {
   handle('invoices:refreshMarket', async (_e, id) => {
     const d = invoices.get(id);
     if (d.status !== 'draft') throw new Error('Only a draft’s market prices can be refreshed.');
-    const prices = await fetchPrices(d.lines.map((l) => l.scryfallId), { fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}` });
+    const got = await marketPrices(d.lines);
     let n = 0;
-    for (const l of d.lines) {
-      const p = prices[l.scryfallId]; if (!p) continue;
-      const price = p[l.finish] ?? p.normal ?? null;
-      l.marketCents = price != null ? Math.round(price * 100) : null; n++;
+    d.lines.forEach((l, i) => {
+      if (!got[i]) return;
+      l.marketCents = got[i].price != null ? Math.round(got[i].price * 100) : null; n++;
       const row = store.data.cards.find((c) => c.id === l.cardId);
-      if (row) { row.price = price; row.priceUpdated = new Date().toISOString(); }
-    }
+      if (row) { row.price = got[i].price; row.priceSource = got[i].source; row.priceUpdated = new Date().toISOString(); }
+    });
     invoices.save(); store.save();
     return { ...invView(d), updated: n, cards: store.data.cards };
   });

@@ -168,4 +168,46 @@ async function testConnection(creds) {
   return true;
 }
 
-module.exports = { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection, normalizeOrder, normalizeSingle, normalizeCondition, BASE_URL, SAMPLE_ORDER_ID };
+// Mana Pool's market price for each printing, from its public catalog (GET /products/singles, no login needed), in
+// dollars: { [scryfallId]: { normal, foil, etched } }. Foil and etched share Mana Pool's one foil market price
+// (price_market_foil). The price is per printing, the same for every language. A card Mana Pool doesn't know is left
+// out; a price it doesn't have is null.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function fetchMarketPrices(ids, { fetchImpl = fetch, userAgent, onProgress, onRetry, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pauseMs = 150 } = {}) {
+  const want = [...new Set(ids.filter((id) => UUID.test(String(id || ''))))], out = {};
+  const dollars = (v) => (typeof v === 'number' && Number.isFinite(v) ? v / 100 : null);
+  for (let i = 0; i < want.length; i += 100) {
+    if (i) await sleep(pauseMs);
+    const url = new URL(BASE_URL + '/products/singles');
+    for (const id of want.slice(i, i + 100)) url.searchParams.append('scryfall_ids', id);
+    let body;
+    for (let attempt = 0; ; attempt++) {
+      let res;
+      try { res = await fetchImpl(url, { headers: { Accept: 'application/json', ...(userAgent ? { 'User-Agent': userAgent } : {}) } }); }
+      catch (err) {
+        const why = (err.cause && (err.cause.code || err.cause.message)) || err.message;
+        throw new Error(`Couldn't reach Mana Pool for prices (${why}). Check your internet connection and try again.`, { cause: err });
+      }
+      if (res.status === 429 && attempt < 5) {
+        const after = Number(res.headers && res.headers.get && res.headers.get('retry-after'));
+        const delayMs = after > 0 ? Math.min(after * 1000, 60000) : 1000 * 2 ** attempt;
+        if (onRetry) onRetry({ status: 429, attempt: attempt + 1, delayMs });
+        await sleep(delayMs); continue;
+      }
+      if (!res.ok) throw new Error(`Mana Pool price lookup failed: HTTP ${res.status}`);
+      body = await res.json(); break;
+    }
+    for (const p of body.data || []) {
+      const price = { normal: dollars(p.price_market), foil: dollars(p.price_market_foil), etched: dollars(p.price_market_foil) };
+      // Several products can share a Scryfall ID (a thick display copy, say): keep the first one that has a price.
+      for (const id of new Set([p.scryfall_id, ...(p.scryfall_ids || [])].filter(Boolean))) {
+        const had = out[id];
+        if (!had || (had.normal == null && had.foil == null)) out[id] = price;
+      }
+    }
+    if (onProgress) onProgress(Math.min(i + 100, want.length), want.length);
+  }
+  return out;
+}
+
+module.exports = { fetchMarketPrices, fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection, normalizeOrder, normalizeSingle, normalizeCondition, BASE_URL, SAMPLE_ORDER_ID };
