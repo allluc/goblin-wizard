@@ -120,7 +120,7 @@ function cmp(a, b) {
 function fillSelect(sel, values) {
   const el = $(sel), cur = el.value, first = el.options[0];
   el.replaceChildren(first, ...[...new Set(values)].filter(Boolean).sort().map((v) => new Option(v, v)));
-  el.value = cur;
+  el.value = cur; if (el.selectedIndex < 0) el.selectedIndex = 0; // the chosen value no longer exists
 }
 function setCards(list) {
   cards = list.filter((c) => c.qty > 0);
@@ -128,13 +128,13 @@ function setCards(list) {
   for (const l of [...locSel]) if (!cards.some((c) => c.binder === l)) locSel.delete(l);
   fillSelect('#f-set', cards.map((c) => c.setCode.toUpperCase()));
   fillSelect('#f-rarity', cards.map((c) => c.rarity));
-  fillSelect('#f-finish', cards.map((c) => c.finish));
   const treat = new Set(cards.flatMap((c) => c.treatment || []));
-  const ff = $('#f-finish'), keep = ff.value;
+  const ff = $('#f-finish'), keep = ff.value; // read before fillSelect, which drops the treatments
+  fillSelect('#f-finish', cards.map((c) => c.finish));
   for (const t of Object.keys(TREAT)) if (treat.has(t)) ff.append(new Option(TREAT[t], 't:' + t));
-  ff.value = keep;
+  ff.value = keep; if (ff.selectedIndex < 0) ff.selectedIndex = 0;
   fillSelect('#f-cond', cards.map((c) => c.condition));
-  page = 0; render();
+  render(); // stays on the current page (render() keeps it in range)
 }
 // Search form per card (the name; set code and collector number when typed exactly), prepared once per card object.
 const cardPrep = (() => { const cache = new WeakMap(); return (c) => { let p = cache.get(c); if (!p) cache.set(c, p = CardSearch.prepare({ text: [c.name], codes: [c.setCode, c.number] })); return p; }; })();
@@ -373,11 +373,14 @@ $('#export-mb').onclick = $('#export-mb2').onclick = () => guarded(async () => {
 });
 window.api.onPriceProgress(({ done, total }) => status(`Prices ${done}/${total}…`));
 $('#refresh-prices').onclick = () => guarded(async () => {
-  status('Fetching prices…'); setCards(await window.api.refreshPrices()); status(''); toast('Prices updated', 'good');
+  status('Fetching prices…'); const r = await window.api.refreshPrices(); setCards(r.cards); status('');
+  if (r.warning) { toast(`${r.updated.toLocaleString()} prices were updated and saved, then the refresh stopped: ${r.warning} Click Refresh prices to continue.`, 'error', { label: 'View log', fn: openLog }); refreshLogBadge(); }
+  else toast('Prices updated', 'good');
 }).finally(() => status(''));
 
 // ---------- orders
 const DONE = /shipped|delivered|refunded|replaced/;
+const isRefunded = (o) => /refunded/.test(o.status); // its cards usually stay with you, so it is only picked by hand
 const selectedIds = () => orders.filter((o) => selected.has(o.id)).map((o) => o.id);
 const orderText = (o) => [o.label, o.id, o.customer, ...o.items.map((i) => i.name)].join(' ').toLowerCase();
 function cardHits(o) {
@@ -390,7 +393,8 @@ function visibleOrders() {
   const terms = $('#oq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return terms.length ? orders.filter((o) => { const t = orderText(o); return terms.every((w) => t.includes(w)); }) : orders;
 }
-function renderOrders() {
+function renderOrders() { renderOrderList(); refreshPull(); }
+function renderOrderList() {
   $('#orders-empty').hidden = orders.length > 0; $('#orders-tools').hidden = orders.length === 0; $('#orders-search-row').hidden = orders.length === 0;
   const shown = visibleOrders();
   $('#oq-count').textContent = shown.length === orders.length ? '' : `${shown.length} of ${orders.length} orders`;
@@ -401,13 +405,18 @@ function renderOrders() {
   const n = orders.filter((o) => !o.applied && !DONE.test(o.status)).length;
   $('#order-badge').hidden = !n; $('#order-badge').textContent = n;
   if (!shown.length && orders.length) $('#orders-list').innerHTML = '<div class="muted small" style="padding:14px">No orders match that search.</div>';
-  refreshPull();
 }
-$('#oq').addEventListener('input', renderOrders);
+$('#oq').addEventListener('input', renderOrderList);
+// Ticked pick-sheet lines, remembered by what the line says, so a rebuilt sheet keeps its ticks. A line whose copies or
+// orders changed is a different line and comes back unticked.
+const pickedLines = new Set();
+const lineKey = (l) => JSON.stringify([l.location, l.scryfallId, l.name, l.setCode, l.number, l.finish, l.condition, l.wantedCondition, l.orders]);
+let pullSeq = 0;
 async function refreshPull() {
-  const ids = selectedIds();
+  const ids = selectedIds(), seq = ++pullSeq;
   $('#orders-summary').textContent = `${ids.length} of ${orders.length} selected`;
   const lines = ids.length ? await window.api.pullList(ids) : [];
+  if (seq !== pullSeq) return; // the selection changed while this was on its way
   const total = lines.reduce((n, l) => n + l.qty, 0), locs = new Set(lines.filter((l) => !l.shortfall).map((l) => l.location)).size;
   $('#pull-title').textContent = ids.length ? `Pick sheet · ${ids.length} order${ids.length > 1 ? 's' : ''} · ${total} cards · ${locs} location${locs === 1 ? '' : 's'}` : 'Pick sheet';
   $('#pull-empty').hidden = lines.length > 0; $('#pull-grid').hidden = lines.length === 0;
@@ -421,7 +430,8 @@ async function refreshPull() {
       html += `<tr class="group ${l.shortfall ? 'short' : ''}" data-g="${g}"><td colspan="7">${l.shortfall ? '⚠ Not in inventory' : '📍 ' + esc(l.location)} · ${t} card${t > 1 ? 's' : ''}</td></tr>`;
     }
     const sub = l.condition !== l.wantedCondition && !l.shortfall;
-    html += `<tr class="${l.shortfall ? 'short' : ''}" data-i="${i}" data-g="${g}"><td class="tick"><input type="checkbox" class="pick" aria-label="Picked"></td><td class="num"><b>${l.qty}</b></td>
+    const done = pickedLines.has(lineKey(l));
+    html += `<tr class="${l.shortfall ? 'short' : ''}${done ? ' done' : ''}" data-i="${i}" data-g="${g}"><td class="tick"><input type="checkbox" class="pick" ${done ? 'checked' : ''} aria-label="Picked"></td><td class="num"><b>${l.qty}</b></td>
       <td class="name">${esc(l.name)} ${finishPill(l.finish)}</td><td>${esc(l.setCode.toUpperCase())}</td><td>${esc(l.number)}</td>
       <td>${condPill(l.condition)}${sub ? ` <span class="pill sub" title="Order was ${esc(l.wantedCondition)}">sub</span>` : ''}</td><td>${esc(l.orders)}</td></tr>`;
   });
@@ -459,12 +469,17 @@ function applyPullSearch() {
   $('#pq-count').textContent = !q.trim() ? '' : !show.size ? 'No lines match.' : `${show.size} of ${pullLines.length} lines${CardSearch.tierNote(r.tier) ? ' · ' + CardSearch.tierNote(r.tier) : ''}`;
 }
 $('#pq').addEventListener('input', applyPullSearch);
-$('#pull-grid').addEventListener('change', (e) => { if (e.target.classList.contains('pick')) e.target.closest('tr').classList.toggle('done', e.target.checked); });
+$('#pull-grid').addEventListener('change', (e) => {
+  if (!e.target.classList.contains('pick')) return;
+  const tr = e.target.closest('tr'), k = lineKey(pullLines[+tr.dataset.i]);
+  tr.classList.toggle('done', e.target.checked);
+  if (e.target.checked) pickedLines.add(k); else pickedLines.delete(k);
+});
 $('#orders-list').addEventListener('click', (e) => {
   const row = e.target.closest('.order'); if (!row) return;
   const id = row.dataset.id; selected.has(id) ? selected.delete(id) : selected.add(id); renderOrders();
 });
-$('#sel-all').onclick = (e) => { e.preventDefault(); visibleOrders().forEach((o) => selected.add(o.id)); renderOrders(); };
+$('#sel-all').onclick = (e) => { e.preventDefault(); visibleOrders().filter((o) => !o.applied && !isRefunded(o)).forEach((o) => selected.add(o.id)); renderOrders(); };
 $('#sel-none').onclick = (e) => { e.preventDefault(); selected.clear(); renderOrders(); };
 $('#fetch-orders').onclick = () => guarded(async () => {
   status('Fetching orders…'); const s = $('#since').value;
@@ -477,9 +492,12 @@ $('#export-pull').onclick = () => guarded(async () => { const p = await window.a
 $('#export-pack').onclick = () => guarded(async () => { const p = await window.api.exportPackingList(selectedIds()); if (p) toast('Saved ' + p, 'good'); });
 $('#apply-orders').onclick = () => {
   const ids = selectedIds(); if (!ids.length) return;
-  if (!confirm(`Remove the cards from ${ids.length} order(s) from your inventory? Orders already removed are skipped. A snapshot is saved first, so you can undo this from Snapshots.`)) return;
+  const back = orders.filter((o) => ids.includes(o.id) && !o.applied && isRefunded(o)).length;
+  const warn = back ? `\n\n${back} of them ${back === 1 ? 'was' : 'were'} refunded. Only continue if those cards really left your stock.` : '';
+  if (!confirm(`Remove the cards from ${ids.length} order(s) from your inventory?${warn}\n\nOrders already removed are skipped. A snapshot is saved first, so you can undo this from Snapshots.`)) return;
   guarded(async () => {
     const r = await window.api.applyOrders(ids); setCards(r.cards); loadSnapshots();
+    pickedLines.clear();
     orders.forEach((o) => { if (ids.includes(o.id)) { o.applied = true; selected.delete(o.id); } }); renderOrders();
     toast(`Inventory updated (${r.applied} order${r.applied === 1 ? '' : 's'}). Export for ManaBox to sync.`, 'good');
     if (r.unmatched.length) modal('Not found in inventory', '<p>These were not subtracted:</p><ul>' + r.unmatched.map((u) => `<li>${esc(u.order)}: ${esc(u.name)} (${esc(u.setCode)} ${esc(u.number)}) ×${u.missing}</li>`).join('') + '</ul>');
@@ -767,7 +785,7 @@ $('#inv-save-pdf').onclick = () => guarded(async () => { const p = await window.
 $('#inv-refresh').onclick = () => guarded(async () => {
   await flushInvoiceSave();
   $('#inv-refresh').disabled = true;
-  try { const r = await window.api.refreshInvoiceMarket(invCur.invoice.id); setCards(r.cards); invCur = r; showInvoice(); toast(`Market prices updated for ${r.updated} card${r.updated === 1 ? '' : 's'}.`, 'good'); }
+  try { const r = await window.api.refreshInvoiceMarket(invCur.invoice.id); setCards(r.cards); invCur = r; showInvoice(); toast(`Market prices updated for ${r.updated} card${r.updated === 1 ? '' : 's'}.${r.warning ? ' The rest could not be fetched: ' + r.warning : ''}`, r.warning ? 'error' : 'good'); }
   finally { $('#inv-refresh').disabled = false; }
 });
 

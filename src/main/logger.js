@@ -27,6 +27,15 @@ function redact(v, depth = 0) {
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SECRET_KEY.test(k) ? '[redacted]' : redact(x, depth + 1)]));
 }
 
+// A request's address for the log. Card ids are only counted: a price refresh asks for 100 at a time, which would
+// fill the log, and the log holds no card data.
+function describeUrl(url) {
+  const u = new URL(url), q = new Map();
+  for (const [k, v] of u.searchParams) q.set(k, [...(q.get(k) || []), v]);
+  const parts = [...q].map(([k, v]) => (k === 'scryfall_ids' || v.length > 1 ? `${k}=(${v.length})` : `${k}=${v[0]}`));
+  return u.host + u.pathname + (parts.length ? '?' + parts.join('&') : '');
+}
+
 class Logger {
   constructor({ dir, maxBytes = 1_000_000, keep = 3, meta = () => ({}) }) {
     this.dir = dir; this.file = path.join(dir, 'goblin-wizard.log');
@@ -75,4 +84,4 @@ class Logger {
   }
 }
 
-module.exports = { Logger, redact, redactString };
+module.exports = { Logger, describeUrl, redact, redactString };

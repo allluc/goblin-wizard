@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { Logger } = require('./logger');
+const { Logger, describeUrl } = require('./logger');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { importFiles, exportManaboxCsv, exportByLocation } = require('./manabox');
@@ -15,6 +15,7 @@ const { SalesStore, normalizeSale, summarize: summarizeSales, salesCsv } = requi
 const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards, renameLocations, mergesLocations } = require('./inventory');
 const { fetchPrices, fetchImages, fetchCardInfo } = require('./scryfall');
+const { marketPrices } = require('./prices');
 const { Snapshots, diffInventories } = require('./snapshots');
 const { recoveryPrompt, recover } = require('./recovery');
 
@@ -24,27 +25,13 @@ const scryfallOpts = () => ({
   fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}`,
   onRetry: ({ status, attempt, delayMs }) => log.warn('prices', `Scryfall HTTP ${status}, retry ${attempt} in ${delayMs} ms`),
 });
-// Market price per card ({ scryfallId, finish }), in dollars: Mana Pool's market price, or TCGplayer's (via Scryfall)
-// when Mana Pool has none for that printing and finish. Returns [{ price, source }] in the same order; source is
-// 'manapool', 'tcgplayer' or null (no price anywhere). An entry is undefined when neither service knows the card.
-async function marketPrices(items, onProgress) {
-  const mp = await fetchMarketPrices(items.map((c) => c.scryfallId), {
+const lookUpPrices = (items, onProgress) => marketPrices(items, {
+  fetchMarket: (ids) => fetchMarketPrices(ids, {
     fetchImpl: loggedFetch, userAgent: `GoblinWizard/${app.getVersion()}`, onProgress,
     onRetry: ({ status, attempt, delayMs }) => log.warn('prices', `Mana Pool HTTP ${status}, retry ${attempt} in ${delayMs} ms`),
-  });
-  const out = items.map((c) => { const p = mp[c.scryfallId], v = p ? p[c.finish || 'normal'] : null; return v != null ? { price: v, source: 'manapool' } : undefined; });
-  const rest = items.filter((c, i) => !out[i] && c.scryfallId);
-  if (rest.length) {
-    const sf = await fetchPrices(rest.map((c) => c.scryfallId), { ...scryfallOpts(), onProgress });
-    items.forEach((c, i) => {
-      if (out[i]) return;
-      const p = sf[c.scryfallId];
-      if (p) { const v = p[c.finish] ?? p.normal ?? null; out[i] = { price: v, source: v == null ? null : 'tcgplayer' }; }
-      else if (mp[c.scryfallId]) out[i] = { price: null, source: null };
-    });
-  }
-  return out;
-}
+  }),
+  fetchTcg: (ids) => fetchPrices(ids, { ...scryfallOpts(), onProgress }),
+});
 
 // Orders sold on Mana Pool but not applied here, newest first, as the Reconcile tab lists them.
 function unsyncedForScreen(orders) {
@@ -73,7 +60,7 @@ const REPO = String(PKG.repository).replace(/^github:/, '');
 
 // fetch wrapper: records method, path and status only (never headers, so no credentials) and timing.
 const loggedFetch = (url, opts = {}) => {
-  const u = new URL(url), t0 = Date.now(), what = `${opts.method || 'GET'} ${u.host}${u.pathname}${u.search}`;
+  const u = new URL(url), t0 = Date.now(), what = `${opts.method || 'GET'} ${describeUrl(u)}`;
   return fetch(url, opts).then((res) => {
     (res.ok ? log.info : log.warn).call(log, 'http', `${what} -> ${res.status} (${Date.now() - t0} ms)`);
     return res;
@@ -320,20 +307,25 @@ app.whenReady().then(() => {
     const fresh = Date.now() - 60 * 60 * 1000;
     const stale = store.data.cards.filter((c) => !c.priceSource || !(c.priceUpdated && Date.parse(c.priceUpdated) > fresh));
     log.info('prices', `refresh started: ${stale.length} of ${store.data.cards.length} row(s) need prices`);
-    const progress = (done, total) => win.webContents.send('prices:progress', { done, total });
-    const got = await marketPrices(stale, progress);
+    const progress = (done, total) => { if (win && !win.isDestroyed()) win.webContents.send('prices:progress', { done, total }); };
+    let { prices: got, error } = await lookUpPrices(stale, progress);
     const now = new Date().toISOString();
-    stale.forEach((c, i) => { if (got[i]) { c.price = got[i].price; c.priceSource = got[i].source; c.priceUpdated = now; } });
+    let updated = 0;
+    stale.forEach((c, i) => { if (got[i]) { c.price = got[i].price; c.priceSource = got[i].source; c.priceUpdated = now; updated++; } });
     // Showcase/borderless and the hover picture still come from Scryfall, once per card.
-    const info = store.data.cards.filter((c) => c.scryfallId && (!Array.isArray(c.treatment) || !Array.isArray(c.images)));
+    const info = error ? [] : store.data.cards.filter((c) => c.scryfallId && (!Array.isArray(c.treatment) || !Array.isArray(c.images)));
     if (info.length) {
-      const sf = await fetchPrices(info.map((c) => c.scryfallId), { ...scryfallOpts(), onProgress: progress });
+      let sf;
+      try { sf = await fetchPrices(info.map((c) => c.scryfallId), { ...scryfallOpts(), onProgress: progress }); }
+      catch (err) { error = err; sf = err.partial || {}; }
       for (const c of info) { const p = sf[c.scryfallId]; if (p) { c.treatment = p.treatment; c.images = p.images; } }
     }
-    store.save();
-    const by = stale.reduce((n, c, i) => { const s = got[i] ? got[i].source || 'none' : 'none'; n[s] = (n[s] || 0) + 1; return n; }, {});
-    log.info('prices', `refresh done: ${JSON.stringify(by)}`);
-    return store.data.cards;
+    store.save(); // whatever did arrive is kept, even when a service failed partway
+    if (error && !updated) throw error;
+    if (error) log.error('prices', error);
+    const by = stale.reduce((n, c, i) => { const s = got[i] ? got[i].source || 'none' : 'unknown'; n[s] = (n[s] || 0) + 1; return n; }, {});
+    log.info('prices', `refresh ${error ? 'stopped early' : 'done'}: ${JSON.stringify(by)}`);
+    return { cards: store.data.cards, updated, warning: error ? error.message : null };
   });
 
   handle('settings:get', () => ({ email: store.data.settings.email, hasToken: !!store.data.settings.token, encrypted: safeStorage.isEncryptionAvailable(), autoUpdate: store.data.settings.autoUpdate !== false, version: app.getVersion() }));
@@ -428,7 +420,7 @@ app.whenReady().then(() => {
 
   // ---- invoices for in-person sales (Invoices tab)
   const invSettings = () => inv.settingsOf(store.data.settings.invoice);
-  const stockFor = (i) => Object.fromEntries(i.lines.map((l) => { const r = store.data.cards.find((c) => c.id === l.cardId); return [l.lineId, r ? r.qty : null]; }));
+  const stockFor = (i) => Object.fromEntries(i.lines.map((l) => { const r = inv.findRow(store.data.cards, l); return [l.lineId, r ? r.qty : null]; }));
   const invView = (i) => ({ invoice: i, stock: stockFor(i), settings: invSettings() });
   const cardsById = (ids) => { const want = new Set(ids); return store.data.cards.filter((c) => want.has(c.id) && c.qty > 0); };
   handle('invoices:list', () => invoices.data.invoices.map((i) => ({
@@ -477,16 +469,18 @@ app.whenReady().then(() => {
   handle('invoices:refreshMarket', async (_e, id) => {
     const d = invoices.get(id);
     if (d.status !== 'draft') throw new Error('Only a draft’s market prices can be refreshed.');
-    const got = await marketPrices(d.lines);
+    const { prices: got, error } = await lookUpPrices(d.lines);
     let n = 0;
     d.lines.forEach((l, i) => {
       if (!got[i]) return;
       l.marketCents = got[i].price != null ? Math.round(got[i].price * 100) : null; n++;
-      const row = store.data.cards.find((c) => c.id === l.cardId);
+      const row = inv.findRow(store.data.cards, l);
       if (row) { row.price = got[i].price; row.priceSource = got[i].source; row.priceUpdated = new Date().toISOString(); }
     });
     invoices.save(); store.save();
-    return { ...invView(d), updated: n, cards: store.data.cards };
+    if (error && !n) throw error;
+    if (error) log.error('prices', error);
+    return { ...invView(d), updated: n, cards: store.data.cards, warning: error ? error.message : null };
   });
   async function invoicePdf(i) {
     const tmp = path.join(app.getPath('temp'), `gw-invoice-${crypto.randomBytes(6).toString('hex')}.html`);
@@ -515,8 +509,7 @@ app.whenReady().then(() => {
   handle('invoices:exportTax', (_e, period) => saveCsv(`sales-tax-by-${period === 'quarter' ? 'quarter' : 'month'}-${new Date().toISOString().slice(0, 10)}.csv`, inv.taxCsv(inv.taxSummary(invoices.data.invoices, period))));
   handle('invoices:settings', () => invSettings());
   handle('invoices:setSettings', (_e, s = {}) => {
-    const rate = Number(s.taxRate);
-    if (!(rate >= 0 && rate <= 25)) throw new Error('Enter a sales tax rate between 0 and 25%.');
+    const rate = inv.parseTaxRate(s.taxRate);
     store.data.settings.invoice = { sellerName: String(s.sellerName || '').slice(0, 120), sellerContact: String(s.sellerContact || '').slice(0, 400),
       taxRate: Math.round(rate * 1000) / 1000, taxLabel: String(s.taxLabel || 'Sales tax').slice(0, 60), footer: String(s.footer || '').slice(0, 200) };
     store.save(); log.info('settings', `invoice settings saved (tax ${rate}%)`);

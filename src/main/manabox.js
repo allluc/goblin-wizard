@@ -11,6 +11,9 @@ const HEADERS = [
 
 const bool = (v) => String(v).trim().toLowerCase() === 'true';
 
+// Blank or unreadable counts as one copy; 0 means none.
+const quantity = (v) => { const n = parseInt(v, 10); return Number.isNaN(n) ? 1 : Math.max(0, n); };
+
 function cardKey(c) {
   return [c.binder, c.scryfallId || `${c.setCode}:${c.number}:${c.name}`, c.finish, c.condition,
     c.language, c.misprint, c.altered].join('|');
@@ -33,7 +36,7 @@ function importManaboxCsv(text, { fallbackLocation } = {}) {
       number: r['Collector number'] || '',
       finish: (r['Foil'] || 'normal').toLowerCase(),
       rarity: (r['Rarity'] || '').toLowerCase(),
-      qty: parseInt(r['Quantity'], 10) || 1,
+      qty: quantity(r['Quantity']),
       manaboxId: r['ManaBox ID'] || '',
       scryfallId: r['Scryfall ID'] || '',
       purchasePrice: r['Purchase price'] || '',
@@ -49,6 +52,27 @@ function importManaboxCsv(text, { fallbackLocation } = {}) {
     if (ex) ex.qty += card.qty; else merged.set(k, card);
   }
   return [...merged.values()];
+}
+
+// A CSV has no prices or pictures, so uploaded cards take over what the app already knows: the row id for the same card
+// in the same location (draft invoices point at it), and the price and pictures for the same printing anywhere.
+const PRICE_FIELDS = ['price', 'priceSource', 'priceUpdated'], LOOK_FIELDS = ['treatment', 'images'];
+function carryOver(before, incoming) {
+  const rows = new Map(), priced = new Map(), looks = new Map();
+  const first = (m, k, c) => { if (!m.has(k)) m.set(k, c); };
+  const copy = (from, to, fields) => { if (from) for (const f of fields) if (from[f] !== undefined) to[f] = from[f]; };
+  for (const c of before) {
+    first(rows, cardKey(c), c);
+    if (!c.scryfallId) continue;
+    if (c.priceUpdated || c.price != null) first(priced, `${c.scryfallId}|${c.finish}`, c);
+    if (Array.isArray(c.images) || Array.isArray(c.treatment)) first(looks, c.scryfallId, c);
+  }
+  for (const c of incoming) {
+    const same = rows.get(cardKey(c));
+    if (same) c.id = same.id;
+    copy(priced.get(`${c.scryfallId}|${c.finish}`) || same, c, PRICE_FIELDS);
+    copy(looks.get(c.scryfallId) || same, c, LOOK_FIELDS);
+  }
 }
 
 // Imports several files at once: [{ name, text }] (or { name, error } for one that couldn't be read).
@@ -77,6 +101,7 @@ function importFiles(cards, files) {
     return { location, rows: rows.length, copies: rows.reduce((n, c) => n + c.qty, 0), files: [...l.files].map((f) => f.name) };
   });
   const incoming = [...byLocation.values()].flatMap((l) => [...l.rows.values()]);
+  carryOver(cards, incoming);
   return { cards: cards.filter((c) => !byLocation.has(c.binder)).concat(incoming), results: results.concat(errors) };
 }
 

@@ -176,6 +176,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function fetchMarketPrices(ids, { fetchImpl = fetch, userAgent, onProgress, onRetry, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pauseMs = 150 } = {}) {
   const want = [...new Set(ids.filter((id) => UUID.test(String(id || ''))))], out = {};
   const dollars = (v) => (typeof v === 'number' && Number.isFinite(v) ? v / 100 : null);
+  // `partial`: callers can keep the batches that did arrive.
+  const failed = (msg, cause) => Object.assign(new Error(msg, { cause }), { partial: out });
   for (let i = 0; i < want.length; i += 100) {
     if (i) await sleep(pauseMs);
     const url = new URL(BASE_URL + '/products/singles');
@@ -186,7 +188,7 @@ async function fetchMarketPrices(ids, { fetchImpl = fetch, userAgent, onProgress
       try { res = await fetchImpl(url, { headers: { Accept: 'application/json', ...(userAgent ? { 'User-Agent': userAgent } : {}) } }); }
       catch (err) {
         const why = (err.cause && (err.cause.code || err.cause.message)) || err.message;
-        throw new Error(`Couldn't reach Mana Pool for prices (${why}). Check your internet connection and try again.`, { cause: err });
+        throw failed(`Couldn't reach Mana Pool for prices (${why}). Check your internet connection and try again.`, err);
       }
       if (res.status === 429 && attempt < 5) {
         const after = Number(res.headers && res.headers.get && res.headers.get('retry-after'));
@@ -194,7 +196,7 @@ async function fetchMarketPrices(ids, { fetchImpl = fetch, userAgent, onProgress
         if (onRetry) onRetry({ status: 429, attempt: attempt + 1, delayMs });
         await sleep(delayMs); continue;
       }
-      if (!res.ok) throw new Error(`Mana Pool price lookup failed: HTTP ${res.status}`);
+      if (!res.ok) throw failed(`Mana Pool price lookup failed: HTTP ${res.status}`);
       body = await res.json(); break;
     }
     for (const p of body.data || []) {

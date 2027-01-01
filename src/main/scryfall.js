@@ -94,7 +94,9 @@ async function fetchCollection(scryfallIds, {
   }
 
   for (let i = 0; i < ids.length; i += BATCH) {
-    const body = await post(ids.slice(i, i + BATCH));
+    let body;
+    try { body = await post(ids.slice(i, i + BATCH)); }
+    catch (err) { err.partial = prices; throw err; } // callers can keep the batches that did arrive
     for (const c of body.data || []) {
       prices[c.id] = pick(c);
     }

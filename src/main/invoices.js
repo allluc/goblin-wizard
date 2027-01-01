@@ -29,6 +29,12 @@ class InvoiceStore extends JsonFile {
   }
 }
 
+// A blank rate is a mistake, not 0%: someone who charges no tax types 0.
+function parseTaxRate(v) {
+  const rate = String(v ?? '').trim() === '' ? NaN : Number(v);
+  if (!(rate >= 0 && rate <= 25)) throw new Error('Enter a sales tax rate between 0 and 25%. Type 0 if you charge no sales tax.');
+  return rate;
+}
 const settingsOf = (s) => ({ ...DEFAULT_SETTINGS, ...(s || {}) });
 
 // What a line remembers about its card, so the invoice still reads right after the inventory changes.
@@ -207,4 +213,4 @@ function invoiceHtml(inv, settings, now = new Date()) {
   </body></html>`;
 }
 
-module.exports = { InvoiceStore, newDraft, addCards, applyEdit, finalize, voidInvoice, taxSummary, taxCsv, invoiceHtml, settingsOf, PAYMENTS, DEFAULT_SETTINGS };
+module.exports = { InvoiceStore, findRow, parseTaxRate, newDraft, addCards, applyEdit, finalize, voidInvoice, taxSummary, taxCsv, invoiceHtml, settingsOf, PAYMENTS, DEFAULT_SETTINGS };

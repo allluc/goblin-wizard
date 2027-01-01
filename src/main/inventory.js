@@ -23,29 +23,42 @@ function ranked(rows, condition) {
   });
 }
 
-// Batch pick sheet. One line per (card, stock row), so every line says exactly where to pull from and
-// which orders those copies are for. Allocation is non-destructive (cards are not modified).
-function buildPullList(orders, cards) {
-  const demand = new Map();
-  for (const o of orders) for (const it of o.items) {
-    const k = [it.scryfallId || `${it.setCode}:${it.number}`, it.finish, it.condition, it.language].join('|');
-    const d = demand.get(k) || { item: it, units: [] };
-    for (let i = 0; i < it.qty; i++) d.units.push(o.label || o.id);
-    demand.set(k, d);
-  }
-  const lines = [];
-  const left = new Map(); // row id -> remaining stock during allocation
-  for (const { item, units } of demand.values()) {
-    for (const row of ranked(candidates(cards, item), item.condition)) {
-      if (!units.length) break;
-      const avail = left.has(row.id) ? left.get(row.id) : row.qty;
-      const take = Math.min(units.length, avail);
-      if (take <= 0) continue;
-      left.set(row.id, avail - take);
-      lines.push(line(item, row.binder, row.condition, units.splice(0, take)));
+// Decides which copies go to which order, for both the pick sheet and the stock that Apply removes, so the two always
+// agree. Copies in exactly the condition an order asked for are given out first, across all the orders; what is still
+// missing is then filled with the nearest condition, in order. Returns [{ order, item, row, qty }], with row null for
+// copies that aren't in stock. Cards are not modified.
+function allocate(orders, cards) {
+  const wants = orders.flatMap((order) => order.items.map((item) => ({ order, item, need: item.qty, rows: ranked(candidates(cards, item), item.condition) })));
+  const left = new Map(), out = []; // left: row -> copies not given out yet
+  const take = (w, rows) => {
+    for (const row of rows) {
+      const qty = Math.min(w.need, left.has(row) ? left.get(row) : row.qty);
+      if (qty <= 0) continue;
+      left.set(row, (left.has(row) ? left.get(row) : row.qty) - qty);
+      w.need -= qty;
+      out.push({ order: w.order, item: w.item, row, qty });
     }
-    if (units.length) lines.push({ ...line(item, 'NOT IN COLLECTION', item.condition, units), shortfall: units.length });
+  };
+  for (const w of wants) take(w, w.rows.filter((r) => r.condition === w.item.condition));
+  for (const w of wants) take(w, w.rows);
+  for (const w of wants) if (w.need > 0) out.push({ order: w.order, item: w.item, row: null, qty: w.need });
+  return out;
+}
+
+// Batch pick sheet. One line per (card, stock row), so every line says exactly where to pull from and
+// which orders those copies are for.
+function buildPullList(orders, cards) {
+  const groups = new Map();
+  for (const a of allocate(orders, cards)) {
+    const it = a.item;
+    const k = [it.scryfallId || `${it.setCode}:${it.number}`, it.finish, it.condition, it.language, a.row ? a.row.id : ''].join('|');
+    const g = groups.get(k) || { item: it, row: a.row, units: [] };
+    for (let i = 0; i < a.qty; i++) g.units.push(a.order.label || a.order.id);
+    groups.set(k, g);
   }
+  const lines = [...groups.values()].map(({ item, row, units }) => (row
+    ? line(item, row.binder, row.condition, units)
+    : { ...line(item, 'NOT IN COLLECTION', item.condition, units), shortfall: units.length }));
   return lines.sort((a, b) => (a.location === 'NOT IN COLLECTION') - (b.location === 'NOT IN COLLECTION') ||
     a.location.localeCompare(b.location, undefined, { numeric: true }) || a.setCode.localeCompare(b.setCode) ||
     a.number.localeCompare(b.number, undefined, { numeric: true }) || a.name.localeCompare(b.name));
@@ -82,14 +95,9 @@ function packingListCsv(lines) {
 // Decrement stock for orders (mutates cards). Returns { unmatched } for items we couldn't fully cover.
 function applyOrders(orders, cards) {
   const unmatched = [];
-  for (const o of orders) for (const it of o.items) {
-    let remaining = it.qty;
-    for (const r of ranked(candidates(cards, it), it.condition)) {
-      if (remaining <= 0) break;
-      const take = Math.min(remaining, r.qty);
-      r.qty -= take; remaining -= take;
-    }
-    if (remaining > 0) unmatched.push({ order: o.label || o.id, name: it.name, setCode: it.setCode, number: it.number, missing: remaining });
+  for (const { order, item, row, qty } of allocate(orders, cards)) {
+    if (row) row.qty -= qty;
+    else unmatched.push({ order: order.label || order.id, name: item.name, setCode: item.setCode, number: item.number, missing: qty });
   }
   return { unmatched };
 }
