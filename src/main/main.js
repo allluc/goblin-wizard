@@ -104,6 +104,17 @@ async function saveCsv(defaultName, content) {
   return filePath;
 }
 
+// Open dialogs start in the folder used last time for the same purpose. Electron no longer leaves that to the system:
+// without a defaultPath it always starts in Downloads.
+async function pickPaths(purpose, options) {
+  const folders = store.data.settings.folders || {};
+  const r = await dialog.showOpenDialog(win, { ...options, ...(folders[purpose] ? { defaultPath: folders[purpose] } : {}) });
+  if (r.canceled || !r.filePaths.length) return null;
+  const used = options.properties.includes('openDirectory') ? r.filePaths[0] : path.dirname(r.filePaths[0]);
+  if (used !== folders[purpose]) { store.data.settings.folders = { ...folders, [purpose]: used }; store.save(); }
+  return r.filePaths;
+}
+
 const selectedOrders = (ids) => ordersCache.filter((o) => ids.includes(o.id));
 
 process.on('uncaughtException', (err) => { log?.error('process', err); });
@@ -213,9 +224,8 @@ app.whenReady().then(() => {
   handle('cards:importLocations', async (_e, paths) => {
     let filePaths = (paths || []).filter((p) => /\.csv$/i.test(p));
     if (!filePaths.length) {
-      const r = await dialog.showOpenDialog(win, { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile', 'multiSelections'] });
-      if (r.canceled || !r.filePaths.length) return null;
-      filePaths = r.filePaths;
+      filePaths = await pickPaths('import', { filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile', 'multiSelections'] });
+      if (!filePaths) return null;
     }
     const names = filePaths.map((p) => path.basename(p)).join(', ');
     const { cards, results } = importFiles(store.data.cards, filePaths.map((fp) => {
@@ -255,12 +265,12 @@ app.whenReady().then(() => {
     const want = Array.isArray(ids) ? new Set(ids) : null;
     const files = exportByLocation(want ? store.data.cards.filter((c) => want.has(c.id)) : store.data.cards);
     if (!files.length) throw new Error('There are no cards to export.');
-    const r = await dialog.showOpenDialog(win, { title: 'Choose where to save the ManaBox files', buttonLabel: 'Save here', properties: ['openDirectory', 'createDirectory'] });
-    if (r.canceled || !r.filePaths.length) return null;
+    const picked = await pickPaths('export', { title: 'Choose where to save the ManaBox files', buttonLabel: 'Save here', properties: ['openDirectory', 'createDirectory'] });
+    if (!picked) return null;
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}`;
-    let dir = path.join(r.filePaths[0], `ManaBox export ${stamp}`);
-    for (let n = 2; fs.existsSync(dir); n++) dir = path.join(r.filePaths[0], `ManaBox export ${stamp} (${n})`);
+    let dir = path.join(picked[0], `ManaBox export ${stamp}`);
+    for (let n = 2; fs.existsSync(dir); n++) dir = path.join(picked[0], `ManaBox export ${stamp} (${n})`);
     fs.mkdirSync(dir, { recursive: true });
     for (const f of files) fs.writeFileSync(path.join(dir, f.fileName), f.csv);
     log.info('export', `ManaBox CSVs by location: ${files.length} file(s), ${files.reduce((n, f) => n + f.rows, 0)} row(s)${want ? ' (subset)' : ''}`);
@@ -583,7 +593,7 @@ app.whenReady().then(() => {
     return filePath;
   });
   handle('log:openFolder', () => shell.openPath(log.dir));
-  handle('log:copy', () => { clipboard.writeText(log.exportText()); log.info('log', 'report copied to clipboard'); return true; });
+  handle('log:copy', async () => { await clipboard.writeText(log.exportText()); log.info('log', 'report copied to clipboard'); return true; });
   // Opens a pre-filled GitHub issue in the browser. Only version info and the last few (already redacted) errors go in the URL.
   handle('log:report', () => {
     const errs = log.recent.filter((r) => r.level === 'error').slice(-5).map((r) => `- ${r.t.slice(11, 19)} [${r.scope}] ${r.msg}`.slice(0, 300));
