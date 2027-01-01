@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld('api', {
   pullList: call('orders:pullList'),
   exportPackingList: call('orders:exportPackingList'),
   exportPullList: call('orders:exportPullList'),
-  applyOrders: call('orders:apply'),
+  applyOrders: call('orders:apply'), removedOrders: call('orders:removed'), putBackOrder: call('orders:putBack'),
   listInvoices: call('invoices:list'), getInvoice: call('invoices:get'), createInvoice: call('invoices:create'), addToInvoice: call('invoices:addCards'),
   saveInvoice: call('invoices:save'), deleteInvoice: call('invoices:delete'), finalizeInvoice: call('invoices:finalize'), voidInvoice: call('invoices:void'),
   refreshInvoiceMarket: call('invoices:refreshMarket'), previewInvoicePdf: call('invoices:previewPdf'), saveInvoicePdf: call('invoices:savePdf'), showFile: call('invoices:showFile'),

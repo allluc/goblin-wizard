@@ -111,7 +111,12 @@ input.qty { width:64px; text-align:right; padding:4px 8px; }
 .order { display:flex; gap:10px; align-items:center; padding:10px 12px; border:1px solid var(--line); border-radius:10px; cursor:pointer; }
 .order:hover { border-color:var(--acc); } .order.sel { background:var(--acc-soft); border-color:var(--acc); }
 .order .main { flex:1; min-width:0; } .order .lab { font-weight:700; }
-.order.applied { opacity:.55; }
+.order.applied { opacity:.55; } .order.applied:hover { opacity:1; }
+.order .tags { display:flex; flex-direction:column; align-items:flex-end; gap:5px; white-space:nowrap; } .order .put-back { padding:3px 10px; font-size:12px; }
+#removed-q { width:100%; max-width:none; }
+.removed-list { list-style:none; margin:12px 0; padding:0; max-height:50vh; overflow:auto; }
+.removed-list li { display:flex; gap:12px; align-items:center; padding:10px 2px; border-bottom:1px solid var(--line); }
+.removed-list .main { flex:1; min-width:0; }
 .row-between { display:flex; justify-content:space-between; margin-top:10px; }
 .field { display:block; margin:14px 0; font-weight:600; } .field input { display:block; width:100%; margin-top:6px; font-weight:400; }
 

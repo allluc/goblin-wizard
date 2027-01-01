@@ -400,7 +400,7 @@ function renderOrderList() {
   $('#orders-list').innerHTML = (shown.length ? shown : []).map((o) => `<div class="order ${selected.has(o.id) ? 'sel' : ''} ${o.applied ? 'applied' : ''}" data-id="${esc(o.id)}">
     <input type="checkbox" ${selected.has(o.id) ? 'checked' : ''} aria-label="Select order">
     <div class="main"><div class="lab">${esc(o.label || o.id)}</div>${cardHits(o)}<div class="muted small">${o.customer ? esc(o.customer) + ' · ' : ''}${esc(o.createdAt.slice(0, 10))} · ${o.items.reduce((n, i) => n + i.qty, 0)} cards${o.otherItems ? ` · +${o.otherItems} non-card` : ''}</div></div>
-    ${o.applied ? '<span class="pill good">Removed from inventory</span>' : `<span class="pill ${DONE.test(o.status) ? '' : 'bad'}">${esc(o.status)}</span>`}</div>`).join('');
+    ${o.applied ? `<div class="tags">${isRefunded(o) ? '<span class="pill bad">refunded</span>' : ''}<span class="pill good">Removed from inventory</span>${o.canPutBack ? '<button class="btn put-back" type="button" title="Put this order’s cards back into your inventory">Put back</button>' : ''}</div>` : `<span class="pill ${DONE.test(o.status) ? '' : 'bad'}">${esc(o.status)}</span>`}</div>`).join('');
   const n = orders.filter((o) => !o.applied && !DONE.test(o.status)).length;
   $('#order-badge').hidden = !n; $('#order-badge').textContent = n;
   if (!shown.length && orders.length) $('#orders-list').innerHTML = '<div class="muted small" style="padding:14px">No orders match that search.</div>';
@@ -476,7 +476,9 @@ $('#pull-grid').addEventListener('change', (e) => {
 });
 $('#orders-list').addEventListener('click', (e) => {
   const row = e.target.closest('.order'); if (!row) return;
-  const id = row.dataset.id; selected.has(id) ? selected.delete(id) : selected.add(id); renderOrders();
+  const id = row.dataset.id;
+  if (e.target.closest('.put-back')) { const o = orders.find((x) => x.id === id); putOrderBack(id, o.label || o.id); return; }
+  selected.has(id) ? selected.delete(id) : selected.add(id); renderOrders();
 });
 $('#sel-all').onclick = (e) => { e.preventDefault(); visibleOrders().filter((o) => !o.applied && !isRefunded(o)).forEach((o) => selected.add(o.id)); renderOrders(); };
 $('#sel-none').onclick = (e) => { e.preventDefault(); selected.clear(); renderOrders(); };
@@ -497,11 +499,38 @@ $('#apply-orders').onclick = () => {
   guarded(async () => {
     const r = await window.api.applyOrders(ids); setCards(r.cards); loadSnapshots();
     pickedLines.clear();
-    orders.forEach((o) => { if (ids.includes(o.id)) { o.applied = true; selected.delete(o.id); } }); renderOrders();
+    orders.forEach((o) => { if (ids.includes(o.id)) { if (!o.applied) o.canPutBack = true; o.applied = true; selected.delete(o.id); } }); renderOrders();
     toast(`Inventory updated (${r.applied} order${r.applied === 1 ? '' : 's'}). Export for ManaBox to sync.`, 'good');
     if (r.unmatched.length) modal('Not found in inventory', '<p>These were not subtracted:</p><ul>' + r.unmatched.map((u) => `<li>${esc(u.order)}: ${esc(u.name)} (${esc(u.setCode)} ${esc(u.number)}) ×${u.missing}</li>`).join('') + '</ul>');
   });
 };
+
+// Putting one removed order's cards back, from its row in the list or from the dialog (which needs no fetch: a cancelled
+// order may no longer be in Mana Pool's list).
+const cardLine = (c) => `${c.qty}× ${esc(c.name)} (${esc(String(c.setCode).toUpperCase())} ${esc(c.number)}) ${finishPill(c.finish)} ${condPill(c.condition)}`;
+let removedOrders = [];
+function renderRemoved() {
+  const terms = $('#removed-q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = removedOrders.filter((o) => { const t = [o.label, o.id, ...o.cards.map((c) => c.name)].join(' ').toLowerCase(); return terms.every((w) => t.includes(w)); });
+  $('#removed-list').innerHTML = shown.map((o) => `<li data-id="${esc(o.id)}"><div class="main"><b>${esc(o.label)}</b> <span class="muted small">removed ${esc(when(o.at))}</span>
+    <div class="small">${o.cards.slice(0, 6).map((c) => `${c.qty}× ${esc(c.name)}`).join(', ') || 'None of its cards were in your inventory'}${o.cards.length > 6 ? ` +${o.cards.length - 6} more` : ''}</div></div>
+    <button class="btn" type="button">Put back</button></li>`).join('') || `<li class="muted small">${removedOrders.length ? 'No orders match that search.' : 'Nothing to put back yet. Orders you remove from now on are listed here. For older ones, edit the quantities in the Inventory.'}</li>`;
+}
+function putOrderBack(id, label) {
+  if (!confirm(`Put the cards from order ${label} back into your inventory?\n\nThe order will count as not removed. A snapshot is saved first, so you can undo this from Snapshots.`)) return;
+  return guarded(async () => {
+    const r = await window.api.putBackOrder(id);
+    setCards(r.cards); loadSnapshots(); removedOrders = r.removed;
+    const o = orders.find((x) => x.id === id); if (o) { o.applied = false; o.canPutBack = false; }
+    pickedLines.clear(); renderOrders(); $('#removedmodal').close();
+    if (r.back.length) modal(`Order ${label} was put back`, `<p>Return these cards to their locations, then export for ManaBox to sync:</p><ul>${r.back.map((c) => `<li>${cardLine(c)} → <b>${esc(c.location)}</b></li>`).join('')}</ul>`);
+    else toast(`Order ${label} counts as not removed. None of its cards had been in your inventory.`, 'good');
+  });
+}
+$('#removed-open').onclick = () => guarded(async () => { removedOrders = await window.api.removedOrders(); $('#removed-q').value = ''; renderRemoved(); $('#removedmodal').showModal(); });
+$('#removed-close').onclick = () => $('#removedmodal').close();
+$('#removed-q').addEventListener('input', renderRemoved);
+$('#removed-list').addEventListener('click', (e) => { const li = e.target.closest('li[data-id]'); if (li && e.target.closest('button')) putOrderBack(li.dataset.id, removedOrders.find((o) => o.id === li.dataset.id).label); });
 
 // ---------- updates
 let dismissedFor = '';
@@ -550,7 +579,7 @@ function renderSnapSide() {
   $('#snap-side-note').textContent = l ? `Last saved ${ago(l.createdAt)} · ${snaps.length} kept` : 'None yet. One is saved after each upload.';
 }
 function renderSnapList() {
-  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['orders', 'Before removing orders (last 10 kept)'], ['edit', 'Before uploads, moves, deletes and merges (last 10 kept)'], ['invoice', 'Before finishing or voiding an invoice (last 10 kept)'], ['restore', 'Before the last restore']];
+  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['orders', 'Before removing orders or putting one back (last 10 kept)'], ['edit', 'Before uploads, moves, deletes and merges (last 10 kept)'], ['invoice', 'Before finishing or voiding an invoice (last 10 kept)'], ['restore', 'Before the last restore']];
   const html = groups.map(([kind, title]) => {
     const items = snaps.filter((x) => x.kind === kind);
     return items.length ? `<li class="snap-head"><h5>${title}</h5></li>` + items.map((x) => `<li class="snap-item ${x.id === snapSel ? 'active' : ''}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-pressed="${x.id === snapSel}">
@@ -596,6 +625,7 @@ async function restoreSnapshot(id, isUndo) {
   if (!confirm(msg)) return;
   await guarded(async () => {
     const r = await window.api.restoreSnapshot(id);
+    orders = r.orders; renderOrders(); // which orders count as removed comes from the snapshot too
     setCards(r.cards); snaps = r.snapshots; snapSel = null; renderSnapSide(); renderSnapList();
     renderDiff(r.restored, r.diff, true, r.undoId);
     toast(isUndo ? 'Restore undone.' : `Inventory replaced with the snapshot from ${when(r.restored.createdAt)}.`, 'good');

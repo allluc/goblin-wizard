@@ -13,7 +13,7 @@ const inv = require('./invoices');
 const InvoiceMath = require('../renderer/invoice-math');
 const { SalesStore, normalizeSale, summarize: summarizeSales, salesCsv } = require('./sales');
 const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
-const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards, renameLocations, mergesLocations } = require('./inventory');
+const { buildPullList, pullListCsv, packingListCsv, applyOrders, putBack, rememberTaken, moveCards, removeCards, renameLocations, mergesLocations } = require('./inventory');
 const { fetchPrices, fetchImages, fetchCardInfo } = require('./scryfall');
 const { marketPrices } = require('./prices');
 const { Snapshots, diffInventories } = require('./snapshots');
@@ -47,7 +47,7 @@ function unsyncedForScreen(orders) {
 function autoSnapshot(kind, reason) {
   if (!store.data.cards.length) return null;
   try {
-    const m = snapshots.create({ cards: store.data.cards, appliedOrders: store.data.appliedOrders }, { kind, label: reason });
+    const m = snapshots.create(store.inventory, { kind, label: reason });
     log.info('snapshot', `automatic: ${reason} (${m.rows} rows)`);
     return m;
   } catch (err) {
@@ -117,7 +117,7 @@ async function pickPaths(purpose, options) {
   return r.filePaths;
 }
 
-const ordersForScreen = () => ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));
+const ordersForScreen = () => ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id), canPutBack: !!store.data.takenByOrder[o.id] }));
 const selectedOrders = (ids) => ordersCache.filter((o) => ids.includes(o.id));
 
 process.on('uncaughtException', (err) => { log?.error('process', err); });
@@ -180,7 +180,7 @@ app.whenReady().then(() => {
   handle('snapshots:list', () => snapshots.list());
   handle('snapshots:create', (_e, label) => {
     if (!store.data.cards.length) throw new Error('Your inventory is empty, so there is nothing to snapshot yet.');
-    const m = snapshots.create({ cards: store.data.cards, appliedOrders: store.data.appliedOrders }, { kind: 'manual', label });
+    const m = snapshots.create(store.inventory, { kind: 'manual', label });
     log.info('snapshot', `saved "${m.label}" (${m.rows} rows)`);
     return snapshots.list();
   });
@@ -192,9 +192,9 @@ app.whenReady().then(() => {
     const snap = snapshots.get(id);
     const diff = diffInventories(store.data.cards, snap.cards);
     const undo = autoSnapshot('restore', snap.meta.kind === 'restore' ? 'Before undoing a restore' : `Before restoring "${snap.meta.label}"`);
-    store.data.cards = snap.cards; store.data.appliedOrders = snap.appliedOrders; store.save();
+    store.inventory = snap; store.save();
     log.info('snapshot', `restored "${snap.meta.label}" from ${snap.meta.createdAt}: ${diff.added.total} added, ${diff.removed.total} removed, ${diff.changed.total} changed`);
-    return { cards: store.data.cards, snapshots: snapshots.list(), restored: snap.meta, diff, undoId: undo ? undo.id : null };
+    return { cards: store.data.cards, snapshots: snapshots.list(), orders: ordersForScreen(), restored: snap.meta, diff, undoId: undo ? undo.id : null };
   });
   handle('snapshots:delete', (_e, id) => { snapshots.remove(id); log.info('snapshot', `deleted ${id}`); return snapshots.list(); });
   handle('snapshots:openFolder', () => { fs.mkdirSync(snapshots.dir, { recursive: true }); return shell.openPath(snapshots.dir); });
@@ -379,12 +379,30 @@ app.whenReady().then(() => {
   handle('orders:apply', (_e, ids) => {
     const orders = selectedOrders(ids.filter((id) => !store.data.appliedOrders.includes(id)));
     if (orders.length) autoSnapshot('orders', `Before removing ${orders.length} order(s)`);
-    const { unmatched } = applyOrders(orders, store.data.cards);
+    const { unmatched, taken } = applyOrders(orders, store.data.cards);
+    store.data.takenByOrder = rememberTaken(store.data.takenByOrder, orders, taken);
     store.data.appliedOrders.push(...orders.map((o) => o.id));
     store.save();
     log.info('orders', `applied ${orders.length} order(s) to inventory, ${unmatched.length} item(s) not matched`);
     for (const u of unmatched) log.warn('orders', `no stock for ${u.name} (${u.setCode} ${u.number}) x${u.missing} in order ${u.order}`);
     return { applied: orders.length, unmatched, cards: store.data.cards };
+  });
+  // Orders whose cards can be put back, newest first. Orders removed before v0.17 have no record of where their cards came from.
+  const takenForScreen = () => Object.entries(store.data.takenByOrder).map(([id, t]) => ({
+    id, label: t.label, at: t.at, cards: t.cards.map((c) => ({ qty: c.qty, name: c.card.name, setCode: c.card.setCode, number: c.card.number, finish: c.card.finish, condition: c.card.condition, location: c.card.binder })),
+  })).sort((a, b) => b.at.localeCompare(a.at));
+  handle('orders:removed', () => takenForScreen());
+  // Puts one order's cards back (it was cancelled, or refunded before it shipped). The order then counts as not removed.
+  handle('orders:putBack', (_e, id) => {
+    const t = store.data.takenByOrder[id];
+    if (!t) throw new Error('There is no record of which cards this order took, or they were already put back.');
+    autoSnapshot('orders', `Before putting back order ${t.label}`);
+    const back = putBack(store.data.cards, t.cards);
+    store.data.appliedOrders = store.data.appliedOrders.filter((x) => x !== id);
+    delete store.data.takenByOrder[id];
+    store.save();
+    log.info('orders', `put back order ${t.label}: ${back.reduce((n, b) => n + b.qty, 0)} card(s)`);
+    return { cards: store.data.cards, removed: takenForScreen(), back: back.map(({ row, qty }) => ({ qty, name: row.name, setCode: row.setCode, number: row.number, finish: row.finish, condition: row.condition, location: row.binder })) };
   });
 
   // ---- sales history (Sales tab). Order details are fetched once and kept; later syncs only fetch new orders,

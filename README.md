@@ -6,7 +6,7 @@ Electron app for managing a Magic: The Gathering store inventory.
 - **Collection view:** sort by any column, search, filter by location, set, rarity, finish, condition; group by location with per-collection totals; edit quantities inline.
 - **Prices:** "Refresh prices" pulls Mana Pool's market price for each card by Scryfall ID (USD; foil and etched use Mana Pool's foil market price). When Mana Pool has no market price for a card, TCGplayer's (from Scryfall) is used and marked †. Showcase/borderless treatments and card pictures still come from Scryfall.
 - **Mana Pool:** fetch seller orders, pick which to fulfil, get a **pull list** (sorted by location, flags shortfalls) and export it as CSV.
-- **ManaBox sync:** ManaBox has no API, so the loop is: *Apply* shipped orders (subtracts stock, each order once) → *Export ManaBox CSV* → re-import in ManaBox.
+- **ManaBox sync:** ManaBox has no API, so the loop is: *Apply* shipped orders (subtracts stock, each order once) → *Export ManaBox CSV* → re-import in ManaBox. If an order is cancelled, *Put an order back* returns just that order's cards.
 
 ## Run
 

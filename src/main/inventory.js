@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 const { cardKey } = require('./manabox');
 const { toCsv } = require('./csv');
 
@@ -92,14 +93,42 @@ function packingListCsv(lines) {
   return toCsv(['Order', 'Qty', 'Name', 'Set', 'Number', 'Finish', 'Condition', 'Pulled from'], rows);
 }
 
-// Decrement stock for orders (mutates cards). Returns { unmatched } for items we couldn't fully cover.
+// Decrement stock for orders (mutates cards). Returns { unmatched } for items we couldn't fully cover, and
+// { taken: { [orderId]: [{ cardId, key, qty, card }] } }: which rows each order's copies came from, for putBack().
 function applyOrders(orders, cards) {
-  const unmatched = [];
+  const unmatched = [], taken = Object.fromEntries(orders.map((o) => [o.id, []]));
   for (const { order, item, row, qty } of allocate(orders, cards)) {
-    if (row) row.qty -= qty;
-    else unmatched.push({ order: order.label || order.id, name: item.name, setCode: item.setCode, number: item.number, missing: qty });
+    if (row) {
+      row.qty -= qty;
+      const { qty: _left, images: _images, ...card } = row; // pictures are long and come back with the next price refresh
+      taken[order.id].push({ cardId: row.id, key: cardKey(row), qty, card });
+    } else unmatched.push({ order: order.label || order.id, name: item.name, setCode: item.setCode, number: item.number, missing: qty });
   }
-  return { unmatched };
+  return { unmatched, taken };
+}
+
+// The inventory row a saved reference ({ cardId, key }) points at: the same row if it still exists, else the same card
+// in the same location (a re-import or a move can replace rows).
+const findRow = (cards, ref) => cards.find((c) => c.id === ref.cardId) || cards.find((c) => cardKey(c) === ref.key);
+
+// Puts copies taken out earlier ([{ cardId, key, qty, card }]) back into `cards` (mutates). A row that is gone is
+// re-created. Returns [{ row, qty }], saying where each copy went.
+function putBack(cards, taken) {
+  return taken.map((t) => {
+    let row = findRow(cards, t);
+    if (row) row.qty += t.qty;
+    else cards.push(row = { ...t.card, id: crypto.randomUUID(), qty: t.qty });
+    return { row, qty: t.qty };
+  });
+}
+
+// What each applied order took is kept with the inventory, so one order can be put back later. The oldest are dropped
+// past `keep`, since the whole file is rewritten on every edit.
+const KEEP_TAKEN = 1000;
+function rememberTaken(log, orders, taken, { now = new Date(), keep = KEEP_TAKEN } = {}) {
+  const all = { ...log };
+  for (const o of orders) all[o.id] = { label: o.label || o.id, at: now.toISOString(), cards: taken[o.id] || [] };
+  return Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, keep));
 }
 
 // Bulk edits from the inventory table. Moving merges into an existing identical card at the destination.
@@ -147,4 +176,4 @@ function removeCards(cards, ids) {
   return { cards: kept, removed: cards.length - kept.length };
 }
 
-module.exports = { moveCards, removeCards, renameLocations, mergesLocations, buildPullList, pullListCsv, packingListCsv, applyOrders };
+module.exports = { moveCards, removeCards, renameLocations, mergesLocations, buildPullList, pullListCsv, packingListCsv, applyOrders, findRow, putBack, rememberTaken };

@@ -62,6 +62,24 @@ const card = (i) => ({ id: 'r' + i, binder: 'Big', binderType: 'binder', name: '
     await pg.click('.order[data-id=o2]'); await pg.waitForTimeout(300); await pg.click('#apply-orders'); await pg.waitForTimeout(400);
     check(/was refunded/.test(asked.at(-1)), 'a refunded order picked by hand gets a warning');
 
+    const now = await qty('Card 0001'), third = await qty('Card 0003'), closeNote = () => pg.click('#modal .btn.primary');
+    await pg.click('.order[data-id=o2] .put-back'); await pg.waitForSelector('#modal[open]');
+    check((await pg.innerText('#modal-body')).includes('Big') && await qty('Card 0001') === now + 1 && await qty('Card 0003') === third, 'putting one order back returns only its cards and says where they go');
+    await closeNote();
+    check(await pg.locator('.order[data-id=o2] .put-back').count() === 0 && await pg.locator('.order[data-id=o1] .put-back').count() === 1, 'only that order stops counting as removed');
+    check(await pg.evaluate(() => window.api.putBackOrder('o2').then(() => false, () => true)) && await qty('Card 0001') === now + 1, 'it cannot be put back twice');
+    await pg.click('.order[data-id=o2]'); await pg.waitForTimeout(200); await pg.click('#apply-orders'); await pg.waitForTimeout(400);
+    check(await qty('Card 0001') === now, 'and it can be removed again');
+    await pg.click('#removed-open'); await pg.fill('#removed-q', 'card 0003');
+    check(await pg.locator('#removed-list li[data-id]').count() === 1, 'the list of removed orders can be searched by card');
+    if (process.env.GW_SHOT) { await pg.fill('#removed-q', ''); await pg.screenshot({ path: process.env.GW_SHOT + '-list.png' }); }
+    await pg.click('#removed-list li[data-id=o3] button'); await pg.waitForSelector('#modal[open]');
+    if (process.env.GW_SHOT) await pg.screenshot({ path: process.env.GW_SHOT + '-done.png' });
+    await closeNote();
+    check(await qty('Card 0003') === third + 1, 'an order can be put back from that list');
+    await pg.evaluate(async () => { const s = (await window.api.listSnapshots())[0]; await restoreSnapshot(s.id, false); });
+    check(await qty('Card 0003') === third && await pg.locator('.order[data-id=o3] .put-back').count() === 1, 'restoring the snapshot undoes that, in the order list too');
+
     await pg.click('nav button[data-tab=settings]'); await pg.fill('#is-rate', ''); await pg.click('#is-save');
     await pg.waitForSelector('.toast.error:has-text("sales tax rate")');
     check((await pg.evaluate(() => window.api.invoiceSettings())).taxRate === 7.25, 'a blank tax rate is refused and the old one kept');

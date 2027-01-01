@@ -33,7 +33,7 @@ function recoveryPrompt({ store, invoices, sales }, snapshot, formatDate = (iso)
 
 // Applies 'restore' or 'continue': moves each damaged file aside and writes its replacement. Returns the kept files.
 function recover({ store, invoices, sales }, snapshot, action) {
-  if (action === 'restore') { store.data.cards = snapshot.cards; store.data.appliedOrders = snapshot.appliedOrders; }
+  if (action === 'restore') store.inventory = snapshot;
   const broken = [store, invoices, sales].filter((s) => s.damaged);
   for (const s of broken) s.save();
   return broken.map((s) => s.keptAs).filter(Boolean);

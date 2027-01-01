@@ -1,6 +1,6 @@
 'use strict';
 // Point-in-time copies of the inventory, kept in <userData>/snapshots/.
-// Each snapshot is one JSON file ({ meta, cards, appliedOrders }); index.json lists their metas so the
+// Each snapshot is one JSON file ({ meta, cards, appliedOrders, takenByOrder }); index.json lists their metas so the
 // sidebar never has to read every snapshot.
 //
 // Kinds:
@@ -60,13 +60,13 @@ class Snapshots {
   saveIndex(metas) { fs.mkdirSync(this.dir, { recursive: true }); writeAtomic(this.indexFile, JSON.stringify(metas)); }
 
   // Writes the snapshot file before touching the index, so a crash never leaves an index entry without its data.
-  create({ cards, appliedOrders = [] }, { label = '', kind = 'manual' } = {}) {
+  create({ cards, appliedOrders = [], takenByOrder = {} }, { label = '', kind = 'manual' } = {}) {
     if (!['manual', 'import', 'restore', 'edit', 'orders', 'invoice'].includes(kind)) throw new Error('Unknown snapshot kind: ' + kind);
     const at = this.now();
     const id = at.toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomBytes(3).toString('hex');
     const meta = { id, createdAt: at.toISOString(), kind, label: String(label).trim().slice(0, 100) || 'Manual snapshot', ...summarize(cards) };
     fs.mkdirSync(this.dir, { recursive: true });
-    writeAtomic(this.fileFor(id), JSON.stringify({ meta, cards, appliedOrders }));
+    writeAtomic(this.fileFor(id), JSON.stringify({ meta, cards, appliedOrders, takenByOrder }));
     // list() may rebuild a missing index from the folder, which already holds this file: never list it twice.
     this.saveIndex(this.prune(this.list().filter((m) => m.id !== id).concat(meta)));
     return meta;
@@ -85,7 +85,7 @@ class Snapshots {
   get(id) {
     const s = JSON.parse(fs.readFileSync(this.fileFor(id), 'utf8'));
     if (!s || !Array.isArray(s.cards)) throw new Error('That snapshot file is damaged and cannot be restored.');
-    return { meta: s.meta, cards: s.cards, appliedOrders: Array.isArray(s.appliedOrders) ? s.appliedOrders : [] };
+    return { meta: s.meta, cards: s.cards, appliedOrders: Array.isArray(s.appliedOrders) ? s.appliedOrders : [], takenByOrder: s.takenByOrder || {} };
   }
 
   // The newest snapshot that can actually be read, or null.

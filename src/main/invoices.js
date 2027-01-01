@@ -8,6 +8,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { compute, DEFAULT_RULE } = require('../renderer/invoice-math');
 const { cardKey } = require('./manabox');
+const { findRow, putBack } = require('./inventory');
 const { toCsv } = require('./csv');
 const { JsonFile } = require('./json-file');
 const { CONDITION: COND, TREATMENT: TREAT } = require('../renderer/labels');
@@ -84,9 +85,6 @@ function applyEdit(inv, edit, now = new Date()) {
   return inv;
 }
 
-// The inventory row a line sells from: the same row if it still exists, else the same card in the same location.
-const findRow = (cards, ref) => cards.find((c) => c.id === ref.cardId) || cards.find((c) => cardKey(c) === ref.key);
-
 // Takes the sold copies out of `cards` (mutates). Throws, changing nothing, if any row is missing or short.
 function finalize(store, inv, cards, settings, now = new Date()) {
   if (inv.status !== 'draft') throw new Error('This invoice is already finished.');
@@ -121,13 +119,7 @@ function finalize(store, inv, cards, settings, now = new Date()) {
 // Puts a finished invoice's cards back (mutates `cards`). Rows that were deleted since are re-created.
 function voidInvoice(inv, cards, now = new Date()) {
   if (inv.status !== 'final') throw new Error('Only finished invoices can be voided.');
-  let restored = 0;
-  for (const d of inv.deducted || []) {
-    const row = findRow(cards, d);
-    if (row) row.qty += d.qty;
-    else cards.push({ ...d.card, id: crypto.randomUUID(), qty: d.qty });
-    restored += d.qty;
-  }
+  const restored = putBack(cards, inv.deducted || []).reduce((n, b) => n + b.qty, 0);
   inv.status = 'void';
   inv.voidedAt = now.toISOString();
   return restored;

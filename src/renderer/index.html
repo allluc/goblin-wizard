@@ -129,6 +129,7 @@
     <div class="toolbar">
       <button id="apply-orders" class="btn warn">Remove picked cards from inventory</button>
       <button id="export-mb2" class="btn">Export for ManaBox</button>
+      <button id="removed-open" class="btn" type="button" title="Put one order's cards back, for example after a cancellation">Put an order back…</button>
       <span class="muted small">Each order is only ever subtracted once.</span>
     </div>
   </section>
@@ -343,6 +344,13 @@
   <input id="loc-to" list="loc-names" placeholder="Location name" autocomplete="off" aria-label="Location name">
   <datalist id="loc-names"></datalist>
   <div class="row-between" style="margin-top:14px"><button class="btn" id="loc-cancel" type="button">Cancel</button><button class="btn primary" id="loc-ok" type="button">Rename</button></div>
+</dialog>
+<dialog id="removedmodal" class="wide">
+  <h3>Put an order's cards back</h3>
+  <p class="muted small">For an order that was cancelled, or refunded before it shipped. Its cards go back into your inventory and nothing else changes.</p>
+  <input id="removed-q" type="search" placeholder="Search: order number or card…" autocomplete="off" aria-label="Search removed orders">
+  <ul id="removed-list" class="removed-list"></ul>
+  <div class="modal-actions"><button class="btn" id="removed-close" type="button">Close</button></div>
 </dialog>
 <dialog id="modal"><form method="dialog"><h3 id="modal-title"></h3><div id="modal-body"></div><div class="modal-actions"><button class="btn primary">OK</button></div></form></dialog>
 <dialog id="logmodal" class="wide">
