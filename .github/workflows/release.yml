@@ -46,6 +46,11 @@ jobs:
       - name: Build Windows installer and portable exe
         run: npx electron-builder --win --x64 --publish never
 
+      # Starts the app that was just built and uses it. If this fails, the job fails and nothing is published.
+      - name: Test the built app
+        timeout-minutes: 5
+        run: node test/smoke/packaged.js --exe "release/win-unpacked/Goblin Wizard.exe" --expect-mode auto
+
       - name: Update metadata must exist (the in-app updater reads latest.yml)
         run: |
           test -f release/latest.yml || { echo "::error::release/latest.yml was not generated; installed copies would never see this version."; ls release; exit 1; }
@@ -118,6 +123,12 @@ jobs:
           done
           detach_all
           ls -la release
+
+      # Same as on Windows: a build that does not start and work is never published. The runner is arm64, so that is the
+      # build it tests.
+      - name: Test the built app
+        timeout-minutes: 5
+        run: node test/smoke/packaged.js --exe "release/mac-arm64/Goblin Wizard.app/Contents/MacOS/Goblin Wizard" --arg --use-mock-keychain --expect-mode manual
 
       - name: Keep the build output
         uses: actions/upload-artifact@v4
