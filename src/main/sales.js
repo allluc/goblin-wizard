@@ -3,24 +3,14 @@
 //   { orders: { [id]: sale }, payouts: [...], cardInfo: { [scryfallId]: {...} }, syncedAt }
 // Only what the charts need is kept from each Mana Pool order: no buyer name or street address, just the
 // state and country it ships to and a one-way hash of the buyer id (to count repeat buyers).
-const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { normalizeSingle } = require('./manapool');
 const { toCsv } = require('./csv');
+const { JsonFile } = require('./json-file');
 
-class SalesStore {
-  constructor(dir) {
-    this.file = path.join(dir, 'sales.json');
-    this.data = { orders: {}, payouts: [], cardInfo: {}, syncedAt: null };
-    try { Object.assign(this.data, JSON.parse(fs.readFileSync(this.file, 'utf8'))); } catch { /* first sync */ }
-  }
-  save() {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
-  }
+class SalesStore extends JsonFile {
+  constructor(dir) { super(path.join(dir, 'sales.json'), { orders: {}, payouts: [], cardInfo: {}, syncedAt: null }); }
 }
 
 const cents = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);

@@ -251,13 +251,13 @@ $('#move-cancel').onclick = () => $('#movemodal').close();
 $('#move-ok').onclick = () => {
   const to = $('#move-to').value.trim(); if (!to) { $('#move-to').focus(); return; }
   const n = invSel.size; $('#movemodal').close();
-  guarded(async () => { setCards(await window.api.moveCards([...invSel], to)); invSel.clear(); render(); toast(`Moved ${n} row${n === 1 ? '' : 's'} to ${to}. Export for ManaBox to sync.`, 'good'); });
+  guarded(async () => { setCards(await window.api.moveCards([...invSel], to)); loadSnapshots(); invSel.clear(); render(); toast(`Moved ${n} row${n === 1 ? '' : 's'} to ${to}. Export for ManaBox to sync.`, 'good'); });
 };
 $('#move-to').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#move-ok').click(); });
 $('#bulk-delete').onclick = () => {
   const n = invSel.size;
-  if (!confirm(`Delete ${n} row${n === 1 ? '' : 's'} from your inventory? This removes them from Goblin Wizard (your CSV files and ManaBox are not touched).`)) return;
-  guarded(async () => { setCards(await window.api.removeCards([...invSel])); invSel.clear(); render(); toast(`Deleted ${n} row${n === 1 ? '' : 's'}.`, 'good'); });
+  if (!confirm(`Delete ${n} row${n === 1 ? '' : 's'} from your inventory? This removes them from Goblin Wizard (your CSV files and ManaBox are not touched). A snapshot is saved first, so you can undo this from Snapshots.`)) return;
+  guarded(async () => { setCards(await window.api.removeCards([...invSel])); loadSnapshots(); invSel.clear(); render(); toast(`Deleted ${n} row${n === 1 ? '' : 's'}.`, 'good'); });
 };
 
 // ---------- locations: pick several (Ctrl/⌘-click toggles one, Shift-click picks a range), rename, merge
@@ -354,7 +354,7 @@ async function doImport(paths) {
     setCards(r.cards); loadSnapshots();
     if (r.snapshotWarning) toast(r.snapshotWarning, 'error', { label: 'View log', fn: openLog });
     const ok = r.results.filter((x) => !x.error), bad = r.results.filter((x) => x.error);
-    if (ok.length) toast(`Imported ${ok.length} location${ok.length > 1 ? 's' : ''}: ${ok.map((x) => `${x.location} (${x.copies})`).join(', ')}`, 'good');
+    if (ok.length) toast(`Imported ${ok.length} location${ok.length > 1 ? 's' : ''}: ${ok.map((x) => `${x.location} (${x.copies}${x.files.length > 1 ? ` from ${x.files.length} files` : ''})`).join(', ')}`, 'good');
     if (bad.length) modal('Some files could not be imported', '<ul>' + bad.map((x) => `<li><b>${esc(x.location)}</b>: ${esc(x.error)}</li>`).join('') + '</ul>');
   });
 }
@@ -477,9 +477,9 @@ $('#export-pull').onclick = () => guarded(async () => { const p = await window.a
 $('#export-pack').onclick = () => guarded(async () => { const p = await window.api.exportPackingList(selectedIds()); if (p) toast('Saved ' + p, 'good'); });
 $('#apply-orders').onclick = () => {
   const ids = selectedIds(); if (!ids.length) return;
-  if (!confirm(`Remove the cards from ${ids.length} order(s) from your inventory? Orders already removed are skipped.`)) return;
+  if (!confirm(`Remove the cards from ${ids.length} order(s) from your inventory? Orders already removed are skipped. A snapshot is saved first, so you can undo this from Snapshots.`)) return;
   guarded(async () => {
-    const r = await window.api.applyOrders(ids); setCards(r.cards);
+    const r = await window.api.applyOrders(ids); setCards(r.cards); loadSnapshots();
     orders.forEach((o) => { if (ids.includes(o.id)) { o.applied = true; selected.delete(o.id); } }); renderOrders();
     toast(`Inventory updated (${r.applied} order${r.applied === 1 ? '' : 's'}). Export for ManaBox to sync.`, 'good');
     if (r.unmatched.length) modal('Not found in inventory', '<p>These were not subtracted:</p><ul>' + r.unmatched.map((u) => `<li>${esc(u.order)}: ${esc(u.name)} (${esc(u.setCode)} ${esc(u.number)}) ×${u.missing}</li>`).join('') + '</ul>');
@@ -533,7 +533,7 @@ function renderSnapSide() {
   $('#snap-side-note').textContent = l ? `Last saved ${ago(l.createdAt)} · ${snaps.length} kept` : 'None yet. One is saved after each upload.';
 }
 function renderSnapList() {
-  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['edit', 'Before location merges (last 5 kept)'], ['invoice', 'Before finishing or voiding an invoice (last 10 kept)'], ['restore', 'Before the last restore']];
+  const groups = [['manual', 'Saved by you'], ['import', 'Uploads (last 5 kept)'], ['orders', 'Before removing orders (last 10 kept)'], ['edit', 'Before uploads, moves, deletes and merges (last 10 kept)'], ['invoice', 'Before finishing or voiding an invoice (last 10 kept)'], ['restore', 'Before the last restore']];
   const html = groups.map(([kind, title]) => {
     const items = snaps.filter((x) => x.kind === kind);
     return items.length ? `<li class="snap-head"><h5>${title}</h5></li>` + items.map((x) => `<li class="snap-item ${x.id === snapSel ? 'active' : ''}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-pressed="${x.id === snapSel}">

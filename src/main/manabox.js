@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const path = require('node:path');
 const { parseCsvObjects, toCsv } = require('./csv');
 
 const HEADERS = [
@@ -50,6 +51,35 @@ function importManaboxCsv(text, { fallbackLocation } = {}) {
   return [...merged.values()];
 }
 
+// Imports several files at once: [{ name, text }] (or { name, error } for one that couldn't be read).
+// Every location found in the files is replaced once, with the cards of all the files that name it, so two files
+// for the same location add up instead of the last one winning. A file whose cards are exactly the same as an
+// earlier file's (the same export picked twice) is skipped. Returns new cards; the list passed in is not changed.
+function importFiles(cards, files) {
+  const byLocation = new Map(), seen = new Map(), errors = [];
+  for (const f of files) {
+    try {
+      if (f.error) throw new Error(f.error);
+      const incoming = importManaboxCsv(f.text, { fallbackLocation: path.basename(f.name, path.extname(f.name)) });
+      const same = JSON.stringify(incoming.map((c) => ({ ...c, id: '' })));
+      if (incoming.length && seen.has(same)) throw new Error(`Skipped: it has the same cards as "${seen.get(same)}".`);
+      seen.set(same, f.name);
+      for (const c of incoming) {
+        if (!byLocation.has(c.binder)) byLocation.set(c.binder, { rows: new Map(), files: new Set() });
+        const loc = byLocation.get(c.binder), k = cardKey(c), ex = loc.rows.get(k);
+        loc.files.add(f);
+        if (ex) ex.qty += c.qty; else loc.rows.set(k, c);
+      }
+    } catch (err) { errors.push({ location: f.name, error: err.message }); }
+  }
+  const results = [...byLocation].map(([location, l]) => {
+    const rows = [...l.rows.values()];
+    return { location, rows: rows.length, copies: rows.reduce((n, c) => n + c.qty, 0), files: [...l.files].map((f) => f.name) };
+  });
+  const incoming = [...byLocation.values()].flatMap((l) => [...l.rows.values()]);
+  return { cards: cards.filter((c) => !byLocation.has(c.binder)).concat(incoming), results: results.concat(errors) };
+}
+
 function exportManaboxCsv(cards) {
   return toCsv(HEADERS, cards.filter((c) => c.qty > 0).map((c) => ({
     'Binder Name': c.binder, 'Binder Type': c.binderType, 'Name': c.name, 'Set code': c.setCode,
@@ -78,4 +108,4 @@ function exportByLocation(cards) {
   });
 }
 
-module.exports = { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey, HEADERS };
+module.exports = { importManaboxCsv, importFiles, exportManaboxCsv, exportByLocation, cardKey, HEADERS };

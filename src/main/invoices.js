@@ -4,27 +4,23 @@
 // A draft holds lines that point at inventory rows (by id, or by card + location if the row was re-imported).
 // Finishing gives it a number (INV-0001), freezes the tax rate, totals and seller details, and takes the sold
 // copies out of the inventory. Voiding a finished invoice puts them back.
-const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { compute, DEFAULT_RULE } = require('../renderer/invoice-math');
 const { cardKey } = require('./manabox');
 const { toCsv } = require('./csv');
+const { JsonFile } = require('./json-file');
 
 const PAYMENTS = ['Cash', 'Venmo', 'PayPal', 'Cash App', 'Zelle', 'Card', 'Other'];
 const DEFAULT_SETTINGS = { sellerName: '', sellerContact: '', taxRate: 7.25, taxLabel: 'NC sales tax', footer: 'Thank you!' };
 
-class InvoiceStore {
-  constructor(dir) {
-    this.file = path.join(dir, 'invoices.json');
-    this.data = { nextNumber: 1, invoices: [] };
-    try { Object.assign(this.data, JSON.parse(fs.readFileSync(this.file, 'utf8'))); } catch { /* none yet */ }
-  }
-  save() {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+class InvoiceStore extends JsonFile {
+  constructor(dir) { super(path.join(dir, 'invoices.json'), { nextNumber: 1, invoices: [] }); }
+  // A damaged file must not restart the numbering, or two invoices would share a number.
+  salvage(text) {
+    const next = [...text.matchAll(/"nextNumber":\s*(\d+)/g)].map((m) => Number(m[1]));
+    const used = [...text.matchAll(/"number":\s*"INV-(\d+)"/g)].map((m) => Number(m[1]) + 1);
+    this.data.nextNumber = [...next, ...used].filter(Number.isSafeInteger).reduce((a, b) => Math.max(a, b), 1);
   }
   get(id) {
     const inv = this.data.invoices.find((x) => x.id === id);

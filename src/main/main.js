@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const { Logger } = require('./logger');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
-const { importManaboxCsv, exportManaboxCsv, exportByLocation, cardKey } = require('./manabox');
+const { importFiles, exportManaboxCsv, exportByLocation } = require('./manabox');
 const { fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection, fetchMarketPrices } = require('./manapool');
 const inv = require('./invoices');
 const InvoiceMath = require('../renderer/invoice-math');
@@ -16,6 +16,7 @@ const { reconcile, forScreen, mismatchesCsv } = require('./reconcile');
 const { buildPullList, pullListCsv, packingListCsv, applyOrders, moveCards, removeCards, renameLocations, mergesLocations } = require('./inventory');
 const { fetchPrices, fetchImages, fetchCardInfo } = require('./scryfall');
 const { Snapshots, diffInventories } = require('./snapshots');
+const { recoveryPrompt, recover } = require('./recovery');
 
 let store, sales, invoices, win, log, updater, snapshots, ordersCache = [], lastReconcile = null, lastUnsynced = [];
 
@@ -54,8 +55,8 @@ function unsyncedForScreen(orders) {
   })).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
-// Saves an automatic snapshot: kind 'import' right after each CSV upload, kind 'restore' just before a restore
-// (if that one cannot be saved, the restore is stopped and the error reaches the UI).
+// Saves an automatic snapshot: kind 'import' right after each CSV upload, every other kind just before the change
+// it is for (if that one cannot be saved, the change is stopped and the error reaches the UI).
 function autoSnapshot(kind, reason) {
   if (!store.data.cards.length) return null;
   try {
@@ -121,7 +122,39 @@ const selectedOrders = (ids) => ordersCache.filter((o) => ids.includes(o.id));
 process.on('uncaughtException', (err) => { log?.error('process', err); });
 process.on('unhandledRejection', (err) => { log?.error('process', err instanceof Error ? err : new Error(String(err))); });
 
+// One copy at a time: each copy keeps the inventory in memory and saves all of it, so two would overwrite each
+// other's changes. Opening the app again shows the window that is already open.
+const isFirstCopy = app.requestSingleInstanceLock();
+if (!isFirstCopy) app.quit();
+app.on('second-instance', () => {
+  if (!win) return; // still starting
+  if (win.isDestroyed()) return createWindow(); // macOS keeps running with no window
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+});
+
+// Asks what to do about damaged data files. Returns false when the app should quit without touching them.
+function recoverDamagedFiles() {
+  const stores = { store, invoices, sales };
+  for (const s of Object.values(stores)) if (s.damaged) log.error('data', `could not read ${path.basename(s.file)}: ${s.damaged}`);
+  const snapshot = store.damaged ? snapshots.latest() : null;
+  const ask = recoveryPrompt(stores, snapshot);
+  if (!ask) return true;
+  const quit = ask.actions.indexOf('quit');
+  const action = ask.actions[dialog.showMessageBoxSync({ type: 'warning', title: 'Goblin Wizard', message: ask.message, detail: ask.detail, buttons: ask.buttons, defaultId: 0, cancelId: quit, noLink: true })];
+  log.info('data', `damaged files: user chose "${action}"`);
+  if (action === 'quit') return false;
+  try { for (const f of recover(stores, snapshot, action)) log.info('data', `damaged file kept as ${path.basename(f)}`); }
+  catch (err) {
+    log.error('data', err);
+    dialog.showErrorBox('Goblin Wizard could not recover your data', `The damaged files were not overwritten.\n\n${err.message}`);
+    return false;
+  }
+  return true;
+}
+
 app.whenReady().then(() => {
+  if (!isFirstCopy) return;
   store = new Store(app.getPath('userData'));
   sales = new SalesStore(app.getPath('userData'));
   invoices = new inv.InvoiceStore(app.getPath('userData'));
@@ -142,6 +175,7 @@ app.whenReady().then(() => {
 
   // ---- point-in-time inventory snapshots (sidebar → Snapshots)
   snapshots = new Snapshots(path.join(app.getPath('userData'), 'snapshots'));
+  if (!recoverDamagedFiles()) { app.quit(); return; }
   handle('snapshots:list', () => snapshots.list());
   handle('snapshots:create', (_e, label) => {
     if (!store.data.cards.length) throw new Error('Your inventory is empty, so there is nothing to snapshot yet.');
@@ -187,7 +221,7 @@ app.whenReady().then(() => {
 
   // Each card's Location comes from the CSV's "Binder Name" column (the file name is used
   // only for rows where that column is blank), so one file can hold several locations.
-  // Re-importing replaces just the locations that appear in the file.
+  // Re-importing replaces just the locations that appear in the files; several files for one location are combined.
   // `paths` comes from drag-and-drop; without it we show the file picker.
   handle('cards:importLocations', async (_e, paths) => {
     let filePaths = (paths || []).filter((p) => /\.csv$/i.test(p));
@@ -196,26 +230,24 @@ app.whenReady().then(() => {
       if (r.canceled || !r.filePaths.length) return null;
       filePaths = r.filePaths;
     }
-    const results = [];
-    for (const fp of filePaths) {
-      const fileName = path.basename(fp, path.extname(fp));
-      try {
-        const incoming = importManaboxCsv(fs.readFileSync(fp, 'utf8'), { fallbackLocation: fileName });
-        const locations = [...new Set(incoming.map((c) => c.binder))];
-        store.data.cards = store.data.cards.filter((c) => !locations.includes(c.binder)).concat(incoming);
-        for (const location of locations) {
-          const inLoc = incoming.filter((c) => c.binder === location);
-          results.push({ location, rows: inLoc.length, copies: inLoc.reduce((n, c) => n + c.qty, 0) });
-          log.info('import', `location "${location}" from "${path.basename(fp)}": ${inLoc.length} rows`);
-        }
-      } catch (err) { log.error('import', `could not import "${path.basename(fp)}": ${err.message}`); results.push({ location: path.basename(fp), error: err.message }); }
+    const names = filePaths.map((p) => path.basename(p)).join(', ');
+    const { cards, results } = importFiles(store.data.cards, filePaths.map((fp) => {
+      try { return { name: path.basename(fp), text: fs.readFileSync(fp, 'utf8') }; }
+      catch (err) { return { name: path.basename(fp), error: err.message }; }
+    }));
+    for (const r of results) {
+      if (r.error) log.error('import', `could not import "${r.location}": ${r.error}`);
+      else log.info('import', `location "${r.location}" from ${r.files.map((f) => `"${f}"`).join(', ')}: ${r.rows} rows`);
     }
-    store.save();
+    if (results.some((r) => !r.error)) {
+      autoSnapshot('edit', `Before uploading ${names}`.slice(0, 100));
+      store.data.cards = cards; store.save();
+    }
     // Snapshot of the inventory as uploaded (the newest 5 uploads are kept). The upload has already been saved,
     // so a snapshot failure is reported as a warning rather than undoing it.
     let snapshotWarning = null;
     if (results.some((r) => !r.error)) {
-      try { autoSnapshot('import', `Uploaded ${filePaths.map((p) => path.basename(p)).join(', ')}`.slice(0, 100)); }
+      try { autoSnapshot('import', `Uploaded ${names}`.slice(0, 100)); }
       catch (err) { snapshotWarning = err.message.replace(/, so nothing was changed/, ''); }
     }
     return { results, cards: store.data.cards, snapshotWarning };
@@ -255,7 +287,10 @@ app.whenReady().then(() => {
     return store.data.cards;
   });
 
+  const rowsIn = (ids) => { const want = new Set(ids); return store.data.cards.filter((c) => want.has(c.id)).length; };
   handle('cards:move', (_e, ids, location) => {
+    const dest = String(location || '').trim(), rows = rowsIn(ids);
+    if (dest && rows) autoSnapshot('edit', `Before moving ${rows} row(s) to ${dest}`.slice(0, 100));
     const r = moveCards(store.data.cards, ids, location);
     store.data.cards = r.cards; store.save();
     log.info('inventory', `moved ${r.moved} card(s) (${ids.length} rows) to "${String(location).trim()}"`);
@@ -271,6 +306,8 @@ app.whenReady().then(() => {
     return { cards: store.data.cards, snapshots: snapshots.list() };
   });
   handle('cards:remove', (_e, ids) => {
+    const rows = rowsIn(ids);
+    if (rows) autoSnapshot('edit', `Before deleting ${rows} row(s)`);
     const r = removeCards(store.data.cards, ids);
     store.data.cards = r.cards; store.save();
     log.info('inventory', `deleted ${r.removed} row(s)`);
@@ -336,6 +373,7 @@ app.whenReady().then(() => {
 
   handle('orders:apply', (_e, ids) => {
     const orders = selectedOrders(ids.filter((id) => !store.data.appliedOrders.includes(id)));
+    if (orders.length) autoSnapshot('orders', `Before removing ${orders.length} order(s)`);
     const { unmatched } = applyOrders(orders, store.data.cards);
     store.data.appliedOrders.push(...orders.map((o) => o.id));
     store.save();

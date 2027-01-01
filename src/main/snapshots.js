@@ -4,20 +4,18 @@
 // sidebar never has to read every snapshot.
 //
 // Kinds:
-//   import  — taken automatically just before each CSV upload; the newest 5 are kept
+//   import  — taken automatically right after each CSV upload; the newest 5 are kept
+//   edit    — taken automatically just before an upload, move, delete or merge changes the inventory; the newest 10 are kept
+//   orders  — taken automatically just before orders are removed from the inventory; the newest 10 are kept
+//   invoice — taken automatically just before an invoice is finished or voided; the newest 10 are kept
 //   restore — taken automatically just before a restore, so the restore can be undone; the newest 1 is kept
 //   manual  — saved by the user; kept until the user deletes it
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeAtomic } = require('./json-file');
 
-const KEEP = { import: 5, restore: 1, edit: 5, invoice: 10 };
-
-function writeAtomic(file, data) {
-  const tmp = file + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
-  fs.writeFileSync(tmp, data, { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
+const KEEP = { import: 5, restore: 1, edit: 10, orders: 10, invoice: 10 };
 
 function summarize(cards) {
   return {
@@ -62,7 +60,7 @@ class Snapshots {
 
   // Writes the snapshot file before touching the index, so a crash never leaves an index entry without its data.
   create({ cards, appliedOrders = [] }, { label = '', kind = 'manual' } = {}) {
-    if (!['manual', 'import', 'restore', 'edit', 'invoice'].includes(kind)) throw new Error('Unknown snapshot kind: ' + kind);
+    if (!['manual', 'import', 'restore', 'edit', 'orders', 'invoice'].includes(kind)) throw new Error('Unknown snapshot kind: ' + kind);
     const at = this.now();
     const id = at.toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomBytes(3).toString('hex');
     const meta = { id, createdAt: at.toISOString(), kind, label: String(label).trim().slice(0, 100) || 'Manual snapshot', ...summarize(cards) };
@@ -87,6 +85,12 @@ class Snapshots {
     const s = JSON.parse(fs.readFileSync(this.fileFor(id), 'utf8'));
     if (!s || !Array.isArray(s.cards)) throw new Error('That snapshot file is damaged and cannot be restored.');
     return { meta: s.meta, cards: s.cards, appliedOrders: Array.isArray(s.appliedOrders) ? s.appliedOrders : [] };
+  }
+
+  // The newest snapshot that can actually be read, or null.
+  latest() {
+    for (const m of this.list()) { try { return this.get(m.id); } catch { /* damaged: try the next one */ } }
+    return null;
   }
 
   remove(id) {
