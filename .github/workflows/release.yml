@@ -24,11 +24,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag || github.ref }}          # full history so release notes can diff against the previous tag
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
 
       - name: Tag must match package.json version
@@ -72,7 +72,7 @@ jobs:
           cat release-notes.md
 
       - name: Keep the build output
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: goblin-wizard-windows
           path: |
@@ -84,7 +84,7 @@ jobs:
 
       - name: Upload build diagnostics (only if something failed)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-diagnostics
           path: |
@@ -98,10 +98,10 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
@@ -131,7 +131,7 @@ jobs:
         run: node test/smoke/packaged.js --exe "release/mac-arm64/Goblin Wizard.app/Contents/MacOS/Goblin Wizard" --arg --use-mock-keychain --expect-mode manual
 
       - name: Keep the build output
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: goblin-wizard-macos
           path: release/GoblinWizard-*.dmg
@@ -141,7 +141,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: goblin-wizard-*
           path: artifacts
@@ -153,7 +153,7 @@ jobs:
           cp "$(find artifacts -name release-notes.md | head -1)" release-notes.md
           ls -la upload
       - name: Publish one GitHub Release with the exe and the dmg files
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: Goblin Wizard ${{ inputs.tag || github.ref_name }}
