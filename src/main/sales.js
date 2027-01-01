@@ -8,6 +8,8 @@ const crypto = require('node:crypto');
 const { normalizeSingle } = require('./manapool');
 const { toCsv } = require('./csv');
 const { JsonFile } = require('./json-file');
+const { printingKey } = require('./manabox');
+const { CONDITION: COND, TREATMENT } = require('../renderer/labels');
 
 class SalesStore extends JsonFile {
   constructor(dir) { super(path.join(dir, 'sales.json'), { orders: {}, payouts: [], cardInfo: {}, syncedAt: null }); }
@@ -50,9 +52,7 @@ function colorGroup(info) {
 const BANDS = [[100, 'Under $1'], [500, '$1–5'], [2000, '$5–20'], [5000, '$20–50'], [10000, '$50–100'], [Infinity, '$100+']];
 const band = (c) => BANDS.find(([max]) => c < max)[1];
 const FINISH = { normal: 'Non-foil', foil: 'Foil', etched: 'Etched' };
-const COND = { near_mint: 'Near Mint', lightly_played: 'Lightly Played', moderately_played: 'Moderately Played', heavily_played: 'Heavily Played', damaged: 'Damaged' };
 const LANG = { en: 'English', ja: 'Japanese', de: 'German', fr: 'French', it: 'Italian', es: 'Spanish', pt: 'Portuguese', ko: 'Korean', ru: 'Russian', zhs: 'Chinese (Simpl.)', zht: 'Chinese (Trad.)' };
-const TREATMENT = { showcase: 'Showcase', extendedart: 'Extended art', borderless: 'Borderless', fullart: 'Full art' };
 // One label per card: the first special treatment, or Regular.
 const treatmentGroup = (ci) => (!ci || !Array.isArray(ci.treatment) ? 'Unknown' : TREATMENT[ci.treatment[0]] || 'Regular');
 const RARITY = { common: 'Common', uncommon: 'Uncommon', rare: 'Rare', mythic: 'Mythic', special: 'Special', bonus: 'Bonus' };
@@ -65,11 +65,15 @@ const ORDER = {
 };
 
 const RANGES = { '7d': 7, '30d': 30, '90d': 90, '12m': 365, all: null };
+// When a date range starts; null for all time. An unknown range counts as 30 days.
+function startOf(range, now) {
+  const days = RANGES[range] === undefined ? 30 : RANGES[range];
+  return days ? new Date(now.getTime() - days * 86400000) : null;
+}
 
 // Everything the Sales tab shows for one date range. Refunded orders count only in `refunded`.
 function summarize(data, { range = '30d', now = new Date() } = {}) {
-  const days = RANGES[range] === undefined ? 30 : RANGES[range];
-  const from = days ? new Date(now.getTime() - days * 86400000) : null;
+  const from = startOf(range, now);
   const all = Object.values(data.orders).filter((o) => o.createdAt && (!from || new Date(o.createdAt) >= from));
   const refunded = all.filter((o) => o.status === 'refunded');
   const orders = all.filter((o) => o.status !== 'refunded').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -97,7 +101,7 @@ function summarize(data, { range = '30d', now = new Date() } = {}) {
       add('treatment', treatmentGroup(ci), it.qty, rev);
       add('condition', COND[it.condition] || 'Other', it.qty, rev);
       add('language', LANG[it.language] || it.language.toUpperCase(), it.qty, rev);
-      const ck = [it.scryfallId || `${it.setCode}:${it.number}:${it.name}`, it.finish].join('|');
+      const ck = [printingKey(it), it.finish].join('|');
       const c = cards[ck] || (cards[ck] = { name: it.name, setCode: it.setCode, number: it.number, finish: it.finish, treatment: (ci && ci.treatment) || [], cards: 0, revenue: 0, orders: 0 });
       c.cards += it.qty; c.revenue += rev; c.orders++;
     }
@@ -156,8 +160,7 @@ function summarize(data, { range = '30d', now = new Date() } = {}) {
 
 // Every card line sold in the range, for a spreadsheet.
 function salesCsv(data, { range = '30d', now = new Date() } = {}) {
-  const days = RANGES[range] === undefined ? 30 : RANGES[range];
-  const from = days ? new Date(now.getTime() - days * 86400000) : null;
+  const from = startOf(range, now);
   const rows = [];
   const info = data.cardInfo || {};
   for (const o of Object.values(data.orders).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {

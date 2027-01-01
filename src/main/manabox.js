@@ -14,8 +14,11 @@ const bool = (v) => String(v).trim().toLowerCase() === 'true';
 // Blank or unreadable counts as one copy; 0 means none.
 const quantity = (v) => { const n = parseInt(v, 10); return Number.isNaN(n) ? 1 : Math.max(0, n); };
 
+// Which printing a card is.
+const printingKey = (c) => c.scryfallId || `${c.setCode}:${c.number}:${c.name}`;
+// The same card in the same location. Saved on invoice lines, so its format must not change.
 function cardKey(c) {
-  return [c.binder, c.scryfallId || `${c.setCode}:${c.number}:${c.name}`, c.finish, c.condition,
+  return [c.binder, printingKey(c), c.finish, c.condition,
     c.language, c.misprint, c.altered].join('|');
 }
 
@@ -133,4 +136,4 @@ function exportByLocation(cards) {
   });
 }
 
-module.exports = { importManaboxCsv, importFiles, exportManaboxCsv, exportByLocation, cardKey, HEADERS };
+module.exports = { importManaboxCsv, importFiles, exportManaboxCsv, exportByLocation, cardKey, printingKey, HEADERS };

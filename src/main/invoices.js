@@ -10,6 +10,7 @@ const { compute, DEFAULT_RULE } = require('../renderer/invoice-math');
 const { cardKey } = require('./manabox');
 const { toCsv } = require('./csv');
 const { JsonFile } = require('./json-file');
+const { CONDITION: COND, TREATMENT: TREAT } = require('../renderer/labels');
 
 const PAYMENTS = ['Cash', 'Venmo', 'PayPal', 'Cash App', 'Zelle', 'Card', 'Other'];
 const DEFAULT_SETTINGS = { sellerName: '', sellerContact: '', taxRate: 7.25, taxLabel: 'NC sales tax', footer: 'Thank you!' };
@@ -155,8 +156,6 @@ function taxCsv(rows) {
 // ---- printable invoice (rendered to PDF in a hidden window with JavaScript off)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const COND = { mint: 'Mint', near_mint: 'Near Mint', lightly_played: 'Lightly Played', moderately_played: 'Moderately Played', heavily_played: 'Heavily Played', damaged: 'Damaged' };
-const TREAT = { showcase: 'Showcase', extendedart: 'Extended Art', borderless: 'Borderless', fullart: 'Full Art' };
 const FINISH = { foil: 'Foil', etched: 'Etched Foil' };
 
 function invoiceHtml(inv, settings, now = new Date()) {

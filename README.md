@@ -2,7 +2,7 @@
 
 Electron app for managing a Magic: The Gathering store inventory.
 
-- **Import location CSVs:** select one or more ManaBox-format CSVs. Each file's name is stored as the Location of every card in it (`Trade Binder.csv` → Location "Trade Binder"). Re-importing a file replaces just that location. Duplicate rows are merged.
+- **Import location CSVs:** select one or more ManaBox-format CSVs. Each card's Location is its **Binder Name** column; where that is blank, the file's name is used (`Trade Binder.csv` → Location "Trade Binder"). Re-importing replaces just the locations in the files, and several files for one location are combined. Duplicate rows are merged.
 - **Collection view:** sort by any column, search, filter by location, set, rarity, finish, condition; group by location with per-collection totals; edit quantities inline.
 - **Prices:** "Refresh prices" pulls Mana Pool's market price for each card by Scryfall ID (USD; foil and etched use Mana Pool's foil market price). When Mana Pool has no market price for a card, TCGplayer's (from Scryfall) is used and marked †. Showcase/borderless treatments and card pictures still come from Scryfall.
 - **Mana Pool:** fetch seller orders, pick which to fulfil, get a **pull list** (sorted by location, flags shortfalls) and export it as CSV.

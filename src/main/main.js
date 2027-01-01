@@ -104,6 +104,8 @@ async function saveCsv(defaultName, content) {
   return filePath;
 }
 
+const saveDatedCsv = (name, content) => saveCsv(`${name}-${new Date().toISOString().slice(0, 10)}.csv`, content);
+
 // Open dialogs start in the folder used last time for the same purpose. Electron no longer leaves that to the system:
 // without a defaultPath it always starts in Downloads.
 async function pickPaths(purpose, options) {
@@ -115,6 +117,7 @@ async function pickPaths(purpose, options) {
   return r.filePaths;
 }
 
+const ordersForScreen = () => ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));
 const selectedOrders = (ids) => ordersCache.filter((o) => ids.includes(o.id));
 
 process.on('uncaughtException', (err) => { log?.error('process', err); });
@@ -268,7 +271,7 @@ app.whenReady().then(() => {
     const picked = await pickPaths('export', { title: 'Choose where to save the ManaBox files', buttonLabel: 'Save here', properties: ['openDirectory', 'createDirectory'] });
     if (!picked) return null;
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}`;
+    const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}`;
     let dir = path.join(picked[0], `ManaBox export ${stamp}`);
     for (let n = 2; fs.existsSync(dir); n++) dir = path.join(picked[0], `ManaBox export ${stamp} (${n})`);
     fs.mkdirSync(dir, { recursive: true });
@@ -362,16 +365,16 @@ app.whenReady().then(() => {
   handle('orders:fetch', async (_e, since, needsShipping) => {
     ordersCache = await fetchOrders({ ...getCreds(), since, needsShipping, fetchImpl: loggedFetch });
     log.info('orders', `fetched ${ordersCache.length} orders`);
-    return ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));
+    return ordersForScreen();
   });
 
   handle('orders:pullList', (_e, ids) => buildPullList(selectedOrders(ids), store.data.cards));
 
   handle('orders:exportPullList', (_e, ids) =>
-    saveCsv(`pull-list-${new Date().toISOString().slice(0, 10)}.csv`, pullListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
+    saveDatedCsv('pull-list', pullListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
 
   handle('orders:exportPackingList', (_e, ids) =>
-    saveCsv(`packing-list-${new Date().toISOString().slice(0, 10)}.csv`, packingListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
+    saveDatedCsv('packing-list', packingListCsv(buildPullList(selectedOrders(ids), store.data.cards))));
 
   handle('orders:apply', (_e, ids) => {
     const orders = selectedOrders(ids.filter((id) => !store.data.appliedOrders.includes(id)));
@@ -388,7 +391,7 @@ app.whenReady().then(() => {
   // refresh statuses (refunds) from the order list, and re-read payouts.
   let salesSyncing = false;
   handle('sales:summary', (_e, range) => summarizeSales(sales.data, { range }));
-  handle('sales:export', (_e, range) => saveCsv(`mana-pool-sales-${range}-${new Date().toISOString().slice(0, 10)}.csv`, salesCsv(sales.data, { range })));
+  handle('sales:export', (_e, range) => saveDatedCsv(`mana-pool-sales-${range}`, salesCsv(sales.data, { range })));
   handle('sales:sync', async () => {
     if (salesSyncing) throw new Error('A sales sync is already running.');
     salesSyncing = true;
@@ -460,10 +463,8 @@ app.whenReady().then(() => {
   });
   handle('invoices:finalize', (_e, id) => {
     const d = invoices.get(id);
-    const before = JSON.stringify(store.data.cards);
     autoSnapshot('invoice', `Before finishing an invoice (${d.lines.length} card line${d.lines.length === 1 ? '' : 's'})`);
-    try { inv.finalize(invoices, d, store.data.cards, invSettings()); }
-    catch (err) { store.data.cards = JSON.parse(before); throw err; }
+    inv.finalize(invoices, d, store.data.cards, invSettings()); // changes nothing if it throws
     store.save(); invoices.save();
     log.info('invoice', `${d.number} finished: ${d.totals.cards} card(s), total ${d.totals.total} cents incl. ${d.totals.tax} tax`);
     return { ...invView(d), cards: store.data.cards };
@@ -516,7 +517,7 @@ app.whenReady().then(() => {
   });
   handle('invoices:showFile', (_e, file) => shell.showItemInFolder(file));
   handle('invoices:taxSummary', (_e, period) => inv.taxSummary(invoices.data.invoices, period));
-  handle('invoices:exportTax', (_e, period) => saveCsv(`sales-tax-by-${period === 'quarter' ? 'quarter' : 'month'}-${new Date().toISOString().slice(0, 10)}.csv`, inv.taxCsv(inv.taxSummary(invoices.data.invoices, period))));
+  handle('invoices:exportTax', (_e, period) => saveDatedCsv(`sales-tax-by-${period === 'quarter' ? 'quarter' : 'month'}`, inv.taxCsv(inv.taxSummary(invoices.data.invoices, period))));
   handle('invoices:settings', () => invSettings());
   handle('invoices:setSettings', (_e, s = {}) => {
     const rate = inv.parseTaxRate(s.taxRate);
@@ -554,11 +555,11 @@ app.whenReady().then(() => {
   // The last check's unsynced orders become the Orders tab's list, so they can be picked and applied there as usual.
   handle('reconcile:openOrders', () => {
     ordersCache = lastUnsynced;
-    return ordersCache.map((o) => ({ ...o, applied: store.data.appliedOrders.includes(o.id) }));
+    return ordersForScreen();
   });
   handle('reconcile:export', () => {
     if (!lastReconcile) throw new Error('Run a check first.');
-    return saveCsv(`mana-pool-reconcile-${new Date().toISOString().slice(0, 10)}.csv`, mismatchesCsv(lastReconcile));
+    return saveDatedCsv('mana-pool-reconcile', mismatchesCsv(lastReconcile));
   });
 
   // ---- updates. Installed Windows/AppImage builds update themselves; portable and dev builds only get a notice + download link.

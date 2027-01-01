@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { writeAtomic } = require('./json-file');
+const { printingKey } = require('./manabox');
 
 const KEEP = { import: 5, restore: 1, edit: 10, orders: 10, invoice: 10 };
 
@@ -107,7 +108,7 @@ class Snapshots {
 //   changed — in both, with a different quantity
 const DIFF_LIMIT = 500;
 function cardIdentity(c) {
-  return [c.scryfallId || `${c.setCode}:${c.number}:${c.name}`, c.finish, c.condition, c.language, !!c.misprint, !!c.altered].join('|');
+  return [printingKey(c), c.finish, c.condition, c.language, !!c.misprint, !!c.altered].join('|');
 }
 function diffInventories(current, target) {
   const agg = (cards) => {

@@ -9,12 +9,11 @@ let sort = { key: 'name', dir: 1 }, visibleIds = [];
 const COLS = [['name', 'Card'], ['setCode', 'Set'], ['number', '#'], ['finish', 'Finish'], ['condition', 'Cond.'], ['language', 'Lang'],
   ['binder', 'Location'], ['qty', 'Qty', 1], ['price', 'Price', 1], ['total', 'Total', 1]];
 const RARITY = { common: 1, uncommon: 2, rare: 3, mythic: 4 };
-const COND = { mint: 'M', near_mint: 'NM', lightly_played: 'LP', moderately_played: 'MP', heavily_played: 'HP', damaged: 'DMG', unconditioned: 'UC' };
+const { CONDITION_SHORT: COND, TREATMENT: TREAT } = CardLabels;
 const money = (v) => (v == null ? '—' : '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const val = (c, k) => (k === 'total' ? (c.price ?? -1) * c.qty : k === 'rarity' ? RARITY[c.rarity] || 0 : c[k]);
 const condPill = (c) => `<span class="pill ${(COND[c] || '').toLowerCase()}" title="${esc(c)}">${COND[c] || esc(c)}</span>`;
-const TREAT = { showcase: 'Showcase', extendedart: 'Extended art', borderless: 'Borderless', fullart: 'Full art' };
 // Finish pill (foil / etched) plus a pill per special treatment (showcase, borderless…) from Scryfall.
 const finishPill = (f, treatment) => (f === 'normal' ? '' : `<span class="pill ${esc(f)}">${esc(f.toUpperCase())}</span>`) +
   (Array.isArray(treatment) ? treatment.filter((t) => TREAT[t]).map((t) => ` <span class="pill treat ${t}" title="${TREAT[t]}">${TREAT[t].toUpperCase()}</span>`).join('') : '');

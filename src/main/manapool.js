@@ -3,8 +3,9 @@
 // Auth: X-ManaPool-Email + X-ManaPool-Access-Token headers.
 // GET /seller/orders lists orders WITHOUT line items; GET /seller/orders/{id} returns them.
 
+const { sendWithRetry, pause } = require('./http');
+
 const BASE_URL = process.env.GW_MANAPOOL_BASE || 'https://manapool.com/api/v1'; // env override is a test hook for the end-to-end suite
-const SAMPLE_ORDER_ID = '00000000-0000-4000-8000-000000000001'; // documented test order, readable by every seller
 
 const CONDITION = { NM: 'near_mint', LP: 'lightly_played', MP: 'moderately_played', HP: 'heavily_played', DMG: 'damaged', UC: 'unconditioned' };
 const FINISH = { NF: 'normal', FO: 'foil', EF: 'etched' };
@@ -47,31 +48,34 @@ function normalizeOrder(o) {
     id: String(o.id), label: o.label || '',
     customer: customerName(o), createdAt: o.created_at || '',
     status: o.latest_fulfillment_status || 'needs shipping',
-    totalCents: o.total_cents ?? null, shippingMethod: o.shipping_method || '',
+    totalCents: o.total_cents ?? null,
     items, otherItems,
   };
 }
 
-function makeClient({ email, token, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+function makeClient({ email, token, fetchImpl = fetch, sleep }) {
   if (!email || !token) throw new Error('Mana Pool email and access token are required (Settings).');
   const headers = { 'X-ManaPool-Email': email, 'X-ManaPool-Access-Token': token, Accept: 'application/json' };
   async function get(path, params = {}, extraHeaders = {}) {
     const url = new URL(BASE_URL + path);
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
-    for (let attempt = 0; ; attempt++) {
-      let res;
-      try { res = await fetchImpl(url, { headers: { ...headers, ...extraHeaders } }); }
-      catch (err) {
-        const why = (err.cause && (err.cause.code || err.cause.message)) || err.message;
-        throw new Error(`Couldn't reach Mana Pool (${why}). Check your internet connection and try again.`, { cause: err });
-      }
-      if (res.status === 429 && attempt < 4) { await sleep(1000 * 2 ** attempt); continue; }
-      if (res.status === 401 || res.status === 403) throw new Error(`Mana Pool rejected your email or token (HTTP ${res.status}). Re-enter them in Settings.`);
-      if (!res.ok) throw new Error(`Mana Pool API error: HTTP ${res.status} on ${path}`);
-      return res.json();
-    }
+    const res = await sendWithRetry(() => fetchImpl(url, { headers: { ...headers, ...extraHeaders } }), { service: 'Mana Pool', maxRetries: 4, sleep });
+    if (res.status === 401 || res.status === 403) throw new Error(`Mana Pool rejected your email or token (HTTP ${res.status}). Re-enter them in Settings.`);
+    if (!res.ok) throw new Error(`Mana Pool API error: HTTP ${res.status} on ${path}`);
+    return res.json();
   }
-  return { get };
+  // Every page of a list, one body at a time. Past maxPages it stops, or throws if `tooMany` says what went wrong.
+  async function* pages(path, params, maxPages, tooMany) {
+    let cursor;
+    for (let page = 0; page < maxPages; page++) {
+      const body = await get(path, { ...params, cursor });
+      yield body;
+      cursor = body.pagination && body.pagination.next_cursor;
+      if (!cursor) return;
+    }
+    if (tooMany) throw new Error(`Mana Pool returned more than ${maxPages} pages of ${tooMany}`);
+  }
+  return { get, pages };
 }
 
 async function mapLimit(list, n, fn) {
@@ -83,18 +87,12 @@ async function mapLimit(list, n, fn) {
 }
 
 // `only(summary)`, if given, picks which order summaries get their line items fetched (and are returned).
-async function fetchOrders({ email, token, since, needsShipping = false, limit = 100, maxPages = 50, fetchImpl, sleep, withItems = true, only }) {
+async function fetchOrders({ email, token, since, needsShipping = false, limit = 100, maxPages = 50, fetchImpl, sleep, only }) {
   const api = makeClient({ email, token, fetchImpl, sleep });
   const summaries = [];
-  let cursor;
-  for (let page = 0; page < maxPages; page++) {
-    const body = await api.get('/seller/orders', { limit, cursor, since, needs_shipping: needsShipping ? 'true' : undefined });
-    summaries.push(...(body.orders || []));
-    cursor = body.pagination && body.pagination.next_cursor;
-    if (!cursor) break;
-  }
+  const params = { limit, since, needs_shipping: needsShipping ? 'true' : undefined };
+  for await (const body of api.pages('/seller/orders', params, maxPages)) summaries.push(...(body.orders || []));
   const picked = only ? summaries.filter(only) : summaries;
-  if (!withItems) return picked.map(normalizeOrder);
   return mapLimit(picked, 4, async (s) => normalizeOrder((await api.get(`/seller/orders/${s.id}`)).order));
 }
 
@@ -103,9 +101,8 @@ async function fetchOrders({ email, token, since, needsShipping = false, limit =
 async function fetchInventory({ email, token, fetchImpl, sleep, limit = 1000, maxPages = 200, onPage }) {
   const api = makeClient({ email, token, fetchImpl, sleep });
   const out = [];
-  let cursor;
-  for (let page = 0; page < maxPages; page++) {
-    const body = await api.get('/seller/inventory', { type: 'mtg_single', includeMarketPrices: 'true', limit, cursor });
+  const params = { type: 'mtg_single', includeMarketPrices: 'true', limit };
+  for await (const body of api.pages('/seller/inventory', params, maxPages, 'inventory; stopped so the check would not run forever.')) {
     for (const it of body.inventory || []) {
       const s = it.product && it.product.single;
       if (!s) continue;
@@ -116,24 +113,16 @@ async function fetchInventory({ email, token, fetchImpl, sleep, limit = 1000, ma
       });
     }
     if (onPage) onPage(out.length, body.pagination && body.pagination.total);
-    cursor = body.pagination && body.pagination.next_cursor;
-    if (!cursor) return out;
   }
-  throw new Error(`Mana Pool returned more than ${maxPages} pages of inventory; stopped so the check would not run forever.`);
+  return out;
 }
 
 // Raw order summaries, all pages (no line items). Used by the Sales tab to find new orders and status changes.
 async function listOrderSummaries({ email, token, since, fetchImpl, sleep, limit = 500, maxPages = 400 }) {
   const api = makeClient({ email, token, fetchImpl, sleep });
   const out = [];
-  let cursor;
-  for (let page = 0; page < maxPages; page++) {
-    const body = await api.get('/seller/orders', { limit, cursor, since });
-    out.push(...(body.orders || []));
-    cursor = body.pagination && body.pagination.next_cursor;
-    if (!cursor) return out;
-  }
-  throw new Error(`Mana Pool returned more than ${maxPages} pages of orders; stopped so the sync would not run forever.`);
+  for await (const body of api.pages('/seller/orders', { limit, since }, maxPages, 'orders; stopped so the sync would not run forever.')) out.push(...(body.orders || []));
+  return out;
 }
 
 // Raw order details (line items, payment, shipping address) for the given ids, 4 at a time.
@@ -151,13 +140,7 @@ async function fetchOrderDetails({ email, token, ids, fetchImpl, sleep, onEach }
 async function fetchPayouts({ email, token, fetchImpl, sleep, maxPages = 100 }) {
   const api = makeClient({ email, token, fetchImpl, sleep });
   const out = [];
-  let cursor;
-  for (let page = 0; page < maxPages; page++) {
-    const body = await api.get('/seller/payouts', { limit: 100, cursor });
-    out.push(...(body.payouts || []));
-    cursor = body.pagination && body.pagination.next_cursor;
-    if (!cursor) break;
-  }
+  for await (const body of api.pages('/seller/payouts', { limit: 100 }, maxPages)) out.push(...(body.payouts || []));
   return out;
 }
 
@@ -173,32 +156,20 @@ async function testConnection(creds) {
 // (price_market_foil). The price is per printing, the same for every language. A card Mana Pool doesn't know is left
 // out; a price it doesn't have is null.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-async function fetchMarketPrices(ids, { fetchImpl = fetch, userAgent, onProgress, onRetry, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pauseMs = 150 } = {}) {
+async function fetchMarketPrices(ids, { fetchImpl = fetch, userAgent, onProgress, onRetry, sleep = pause, pauseMs = 150 } = {}) {
   const want = [...new Set(ids.filter((id) => UUID.test(String(id || ''))))], out = {};
   const dollars = (v) => (typeof v === 'number' && Number.isFinite(v) ? v / 100 : null);
-  // `partial`: callers can keep the batches that did arrive.
-  const failed = (msg, cause) => Object.assign(new Error(msg, { cause }), { partial: out });
   for (let i = 0; i < want.length; i += 100) {
     if (i) await sleep(pauseMs);
     const url = new URL(BASE_URL + '/products/singles');
     for (const id of want.slice(i, i + 100)) url.searchParams.append('scryfall_ids', id);
+    const headers = { Accept: 'application/json', ...(userAgent ? { 'User-Agent': userAgent } : {}) };
     let body;
-    for (let attempt = 0; ; attempt++) {
-      let res;
-      try { res = await fetchImpl(url, { headers: { Accept: 'application/json', ...(userAgent ? { 'User-Agent': userAgent } : {}) } }); }
-      catch (err) {
-        const why = (err.cause && (err.cause.code || err.cause.message)) || err.message;
-        throw failed(`Couldn't reach Mana Pool for prices (${why}). Check your internet connection and try again.`, err);
-      }
-      if (res.status === 429 && attempt < 5) {
-        const after = Number(res.headers && res.headers.get && res.headers.get('retry-after'));
-        const delayMs = after > 0 ? Math.min(after * 1000, 60000) : 1000 * 2 ** attempt;
-        if (onRetry) onRetry({ status: 429, attempt: attempt + 1, delayMs });
-        await sleep(delayMs); continue;
-      }
-      if (!res.ok) throw failed(`Mana Pool price lookup failed: HTTP ${res.status}`);
-      body = await res.json(); break;
-    }
+    try {
+      const res = await sendWithRetry(() => fetchImpl(url, { headers }), { service: 'Mana Pool for prices', onRetry, sleep });
+      if (!res.ok) throw new Error(`Mana Pool price lookup failed: HTTP ${res.status}`);
+      body = await res.json();
+    } catch (err) { err.partial = out; throw err; } // callers can keep the batches that did arrive
     for (const p of body.data || []) {
       const price = { normal: dollars(p.price_market), foil: dollars(p.price_market_foil), etched: dollars(p.price_market_foil) };
       // Several products can share a Scryfall ID (a thick display copy, say): keep the first one that has a price.
@@ -212,4 +183,4 @@ async function fetchMarketPrices(ids, { fetchImpl = fetch, userAgent, onProgress
   return out;
 }
 
-module.exports = { fetchMarketPrices, fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection, normalizeOrder, normalizeSingle, normalizeCondition, BASE_URL, SAMPLE_ORDER_ID };
+module.exports = { fetchMarketPrices, fetchOrders, fetchInventory, listOrderSummaries, fetchOrderDetails, fetchPayouts, testConnection, normalizeOrder, normalizeSingle, normalizeCondition, BASE_URL };
